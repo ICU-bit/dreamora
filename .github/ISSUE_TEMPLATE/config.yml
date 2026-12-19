@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Design and roadmap
+    url: https://github.com/ICU-bit/dreamora/blob/main/docs/en/development.md
+    about: Read the approved design before suggesting a feature or reporting a bug.
+  - name: Security and private data
+    url: https://github.com/ICU-bit/dreamora/blob/main/SECURITY.md
+    about: Do not put credentials, private memories, private sessions, or vulnerability details in an issue.

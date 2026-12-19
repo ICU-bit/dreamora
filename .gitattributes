@@ -1,0 +1,35 @@
+# Normalize text in the repository; keep checked-out text native per platform.
+* text=auto eol=lf
+
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+LICENSE text eol=lf
+
+# Keep text diffs readable on Windows.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Review build outputs, configuration and docs, not opaque binaries.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.svg text eol=lf
+*.sqlite binary
+*.sqlite3 binary
+*.db binary
+*.zip binary
+*.pdf binary

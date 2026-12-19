@@ -1,0 +1,61 @@
+name: Bug report
+description: Report an unexpected result in a released build, or a focused problem in this repository's preparation material.
+title: "[Bug]: "
+labels: []
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Dreamora is not released yet.** There is no installable build to test. For now, this form can report problems in the published design, documentation, or repository forms; design suggestions belong in the feature form.
+
+        Do not include real memories, conversation transcripts, API keys, passwords, tokens, personal file paths, or screenshots that identify private information. Use a small, synthetic example that shows the issue. If details need to stay private, do not post them: read the [security policy](https://github.com/ICU-bit/dreamora/blob/main/SECURITY.md).
+  - type: dropdown
+    id: subject
+    attributes:
+      label: What are you reporting?
+      description: Choose the closest category. No build is released yet, so released-build behavior is not available for testing; design and repository issues are.
+      options:
+        - Documentation or design inconsistency
+        - Repository form or content issue
+        - An officially announced build
+    validations:
+      required: true
+  - type: input
+    id: version_or_revision
+    attributes:
+      label: Affected package version or repository revision
+      description: For a build, give the version and relevant DSH version only if already public. For a preparation issue, give the repository revision or published page name. No private installation data.
+      placeholder: "Example: repository-revision abc123 — documentation page; or a version from a release announcement"
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe the observed problem and why it differs from the relevant documented or announced behavior. If there is no released build, name the source and quote only non-sensitive wording.
+      placeholder: A short description of the observable result.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and why?
+      description: Cite the approved design or released documentation where applicable. Label anything that is merely proposed.
+      placeholder: Expected result and the public specification that supports it.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal synthetic reproduction
+      description: Give the shortest safe steps or example you can. Never use actual private history, session exports, database files, or working credentials to reproduce a bug.
+      placeholder: Steps using a made-up conversation or a synthetic project and preferences.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: Optional context
+      description: Add public references, error wording without private data, or a proposed diagnosis. Do not attach private artifacts or exploit details. Do not include private contact information.
+      placeholder: Only context that is safe to publish.

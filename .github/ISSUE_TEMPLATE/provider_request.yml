@@ -1,0 +1,73 @@
+name: Provider or adapter request
+description: Suggest an authorized model service, local model, or adapter capability for the planned Dreamora ecosystem.
+title: "[Provider]: "
+labels: []
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Model integration is planned for v0.1.0-alpha.2; provider-specific compatibility has not been tested. A request is a discussion proposal, not a supported-provider claim. Do not share API keys, private endpoints, account identifiers, session cookies, billing data, or private prompts. Use public product documentation only.
+  - type: dropdown
+    id: capability
+    attributes:
+      label: Which integration are you asking for?
+      description: Pick the closest planned integration. Selecting an option does not imply compatibility, support, or a release commitment.
+      options:
+        - A hosted model for extraction, review, or organization
+        - A local model server or runtime
+        - An embedding adapter
+        - A reranking adapter
+        - A storage adapter
+        - A retrieval adapter
+        - Another agent or client integration
+      default: 0
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Public provider or adapter name
+      description: Identify the software or service, not a private deployment, private account, or your own secret endpoint.
+      placeholder: 'Example: a publicly documented compatible model service'
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Why is this useful, and what does the design need from it?
+      description: Name the task or capability. Separate required features from optional ones and note whether local-only execution is possible with this option.
+      placeholder: The adapter should support ... for a user who wants ...
+    validations:
+      required: true
+  - type: textarea
+    id: interface
+    attributes:
+      label: Public capability notes
+      description: Describe relevant public API types, structured output, embedding/reranking or streaming support, context limits, pricing or usage reporting, and fallback options, where known. Mark unknowns instead of guessing; do not certify compatibility.
+      placeholder: Known constraints and open compatibility questions.
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Data and permission implications
+      description: What would leave the machine, what user permission applies, and how can failures remain within the user's local-only rules and budget? Do not include account or pricing data that is private to you.
+      placeholder: Data flow, needed permissions, limit behavior, and privacy concerns.
+    validations:
+      required: true
+  - type: input
+    id: sources
+    attributes:
+      label: Optional public references
+      description: Links to public provider documentation, SDKs, or adapter specifications. Omit private links or anything containing access tokens.
+      placeholder: https://…
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I reviewed the approved privacy design and used only public, non-sensitive capability information; no credentials or private data are included.
+          required: true
+        - label: I understand that this request does not establish compatibility, a release commitment, or a new data-sharing permission.
+          required: true

@@ -1,0 +1,57 @@
+name: Feature or design suggestion
+description: Propose a user outcome, clarify an approved design decision, or suggest a contribution to the roadmap.
+title: "[Feature]: "
+labels: []
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping shape Dreamora. Design is approved but nothing is implemented or released. Clearly separate what exists or is approved from your proposal. Describe the problem in non-sensitive terms; use synthetic examples and never include real memories or credentials. See the [design](https://github.com/ICU-bit/dreamora/blob/main/docs/en/development.md) and [roadmap](https://github.com/ICU-bit/dreamora/blob/main/ROADMAP.md) first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should be solved?
+      description: Describe the user's situation and desired outcome without personal or sensitive data. Mention the closest approved capability, if any.
+      placeholder: When a user works across two projects, they need to...
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Proposed behavior
+      description: Show a concise example of the intended experience with invented data. You do not need to prescribe the implementation.
+      placeholder: In this synthetic scenario, the agent / interface would...
+    validations:
+      required: true
+  - type: input
+    id: stage
+    attributes:
+      label: Suggested roadmap stage or scope
+      description: Identify a proposed version (for example v0.1.0-alpha.1), a committed later edition, or "outside current roadmap". This is a suggestion, not a release commitment.
+      placeholder: "Example: v1 — general framework, or v0.1.0-alpha.1 — needs discussion"
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy, data flow, and cost effects
+      description: Would this require model access, a new permission, or a change to local-only guarantees, retention, deletion, or billing? Explain and note "None apparent" if so.
+      placeholder: Consider local use with no key, default scope, and data that may leave the device.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and open questions
+      description: Compare simpler alternatives, risks, or behavior that can be deferred. Distinguish facts in public docs from your assumptions.
+      placeholder: Optional alternatives, trade-offs, and questions.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I used synthetic, non-sensitive material and have not included real memories, private conversations, credentials, session files, or private contact information.
+          required: true
+        - label: I have not published confidential security-report details; I have read the security policy if any part of this proposal touches privacy or credentials.
+          required: true
