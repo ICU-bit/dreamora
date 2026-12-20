@@ -4,7 +4,7 @@
 
 **Local-first memory for AI agents, starting with DeepSeek Harness (DSH).**
 
-[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Development & design](docs/en/development.md) · [简体中文设计稿](docs/zh-CN/development.md)
+[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Development & design](docs/en/development.md) · [简体中文设计稿](docs/zh-CN/development.md) · [Next-session handoff](HANDOFF.md)
 
 </div>
 
@@ -14,7 +14,7 @@ AI conversations end. Project decisions, working preferences, and lessons learne
 
 Dreamora is a planned native DSH plugin with a separate memory core. It aims to give agents relevant context across sessions while respecting project boundaries, keeping corrections authoritative, and giving users control over what leaves their computer.
 
-**Design is approved. Development has not started and Dreamora is not released.** There is no installation package or public API yet. The links above lead to proposed behavior and acceptance goals, not documentation for a working product.
+**Design is approved and initial core implementation has started; Dreamora is not released or a complete installable product.** The current work is limited to a DSH-independent Node 26 SQLite core and local synthetic tests. The plugin, session integration, complete alpha.1, and any stable public API are not complete; the design links still describe proposed behavior and acceptance goals.
 
 ## What v0.1.0 aims to deliver
 

@@ -2,13 +2,21 @@
 
 [English](development.md) · [简体中文原稿](../zh-CN/development.md) · [项目主页](../../README.md)
 
-**Status: approved design, not implemented, not released.** This is an overview of the design, not a list of features that can be installed. Its first goal is reliable long-term memory across sessions for DeepSeek Harness (DSH) on Windows. The architecture is designed for other platforms; each must be validated separately.
+**Status: the approved design has entered initial implementation; not released and not a complete installable product.** Only a DSH-independent Node 26 / TypeScript SQLite core and synthetic tests are implemented. The DSH plugin, session integration, complete alpha.1, import/export, and UI are not implemented. The remaining sections describe proposed behavior and acceptance goals, not implemented functionality.
 
 ## 1. Architecture and execution boundaries
 
 A native DSH plugin owns session integration, tool permissions, context delivery, and the interface. A separate Dreamora Core owns extraction, storage, retrieval, evidence, and memory evolution. The core does not depend on DSH session objects, leaving room for clients such as MCP. The baseline requires no separately installed long-running service.
 
-The proposed stack uses TypeScript, Cordis, React, and Node's built-in SQLite. Chinese full-text search starts with segmented FTS5 plus bounded short-query fallback. The desktop runtime has been checked with an in-memory sample only. Actual plugin loading, persistence and recovery, scale performance, and cross-platform behavior remain to be verified.
+The planned stack uses TypeScript, Cordis, React, and Node's built-in SQLite. The independent core currently uses Node 26's built-in SQLite without runtime services. It provides scoped create/read/list/literal-substring-search/versioned-update/delete operations and writes events transactionally. Real-file reopen, project isolation, stale revision rejection, deletion, and rollback were checked with synthetic data on Windows using Node v26.15.1; other platforms, product workloads, performance, and actual plugin loading remain unverified. Segmented Chinese FTS5, model features, and the rest of this design are not implemented.
+
+### Current core verification (not a product installation guide)
+
+The private `@dreamora/core` package uses pnpm 12 at the repository root and requires Node.js 26 or later. TypeScript and Node declarations are development-only dependencies; runtime does not install npm packages or external services. Run `pnpm install --frozen-lockfile`, `pnpm run typecheck`, `pnpm run build`, and `pnpm test`. Tests use synthetic data under the OS temporary directory, cleaned by the parent test. The independently rerun Windows check on Node v26.15.1 / pnpm 12.30.1 passed typecheck and build; of 9 tests, 8 passed, 0 failed, and the POSIX-only permissions test was explicitly skipped. Import `MemoryStore`, `MemoryError`, and the types from `packages/core/dist/index.js`.
+
+`MemoryStore.open(absoluteFilename)` accepts a local `.sqlite` file in an existing parent directory: a missing filename is created exclusively, never by overwriting an existing path; an existing empty, foreign, or incompatible-version library is rejected read-only. Every API operation requires an explicit complete scope, e.g. `{ kind: "project", id: "stable-project-id" }`, `{ kind: "workspace", id: "stable-workspace-id" }`, or `{ kind: "global", id: "user:$local" }`; missing scope never falls back to global. Basic methods are `store.create(scope, { memoryId, eventId, body, tags? })`, `store.get(scope, memoryId)`, `store.list(scope)`, `store.search(scope, { query, limit? })`, `store.update(scope, memoryId, { eventId, revision, body?, tags? })`, and `store.remove(scope, memoryId, { eventId, revision })`. Updates and deletion require the current revision; a consumed event cannot resurrect a deleted ID. Call `store.close()` when done.
+
+This is an initial core implementation, not a released stable API. SQLite is unencrypted and scopes provide application-level logical isolation only. On POSIX, group/world-accessible parent directories and database files are refused; on Windows, host file ACLs apply. Search is case-sensitive literal substring matching within the requested scope, not tokenization, FTS, or semantic search. Source resolution, version history, portraits, queues, backups, recovery, import/export, automatic extraction, and recall are not implemented.
 
 | Decision | Default | Configurable or later |
 | --- | --- | --- |

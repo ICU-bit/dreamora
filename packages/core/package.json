@@ -1,0 +1,22 @@
+{
+  "name": "@dreamora/core",
+  "version": "0.0.0-development",
+  "private": true,
+  "description": "Scoped, revisioned local memory using SQLite; independent of DSH.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

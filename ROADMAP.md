@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Design](docs/en/development.md#9-release-roadmap-and-platform-scope)
 
-**Current state:** approved design, not implemented, not released. This is a planning document. No dates, package releases, or validation results are implied.
+**Current state:** approved design, independent SQLite core in development, not released. This is a planning document. No dates, package releases, or validation results are implied.
 
 ## v0.1.0 — reliable memory on Windows with DSH
 

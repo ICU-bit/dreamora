@@ -1,6 +1,6 @@
 # Contributing to Dreamora
 
-Thank you for helping shape a local-first memory system. Dreamora is in design preparation: there is no implementation to build against yet. Design feedback, clarifications and focused implementation proposals are welcome. No maintainer-name list or private contact is promised; public review uses this repository.
+Thank you for helping shape a local-first memory system. The [independent SQLite core](docs/en/development.md#current-core-verification-not-a-product-installation-guide) is in early development. Design feedback, clarifications and focused implementation proposals are welcome. No maintainer-name list or private contact is promised; public review uses this repository.
 
 ## Before opening a contribution
 

@@ -1,6 +1,6 @@
 # Dreamora · 如我所梦｜开发设计与路线图
 
-**状态：设计已批准，尚未开发，尚未发布。** 本文是设计稿与验收目标，不是已实现功能说明，也不是安装指南。
+**状态：设计已批准，基础实现已启动；尚未发布，也不是完整可安装产品。** 当前只完成了与 DSH 无关的 Node 26 / TypeScript SQLite 核心及合成测试。尚未实现 DSH 插件、会话接入、完整 alpha.1、导入导出或界面。本文后续条款仍是设计稿与验收目标，不能视为已实现功能。
 
 首个目标是让 Windows 版 DeepSeek Harness（DSH）拥有可靠的跨会话长期记忆。按跨平台设计，其他平台分别验证。文件导航：[中文主页](../../README.zh-CN.md) · [English README](../../README.md) · [English design overview](../en/development.md) · [路线图](../../ROADMAP.md)。
 
@@ -8,7 +8,15 @@
 
 DSH 原生插件负责会话接入、工具权限、上下文传递和界面。独立的 Dreamora Core 负责抽取、存储、检索、证据与记忆演化。核心不依赖 DSH 会话对象，便于未来接入 MCP 等客户端。基础功能不要求用户另装常驻服务。
 
-技术基线：TypeScript、Cordis、React、Node 内置 SQLite。中文检索先用分词后的 FTS5，加限定范围的短词匹配。当前桌面运行时已做内存样例验证；真实插件加载、落盘恢复、规模性能和跨平台兼容性尚待验证。
+技术基线：TypeScript、Cordis、React、Node 内置 SQLite。已实现的独立核心只使用 Node 26 内置 SQLite，无运行时外部服务；提供显式 scope 的创建、读取、列表、字面子串搜索、版本化更正和删除，并以事务保存事件。仅在 Windows、Node v26.15.1 上通过本地合成测试验证真实文件重开、项目隔离、旧版本拒绝、删除和事务回滚；尚未验证其他平台、实际产品负载、性能或 DSH 插件加载。中文分词 FTS5、模型能力与本节其他规划尚未实现。
+
+### 当前开发核心的本地验证（非产品安装指南）
+
+仓库根目录使用 pnpm 12；要求 Node.js 26 或更高版本。依赖是开发期 TypeScript 和 Node 类型声明，运行期不安装 npm 包或外部服务。执行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm run build` 和 `pnpm test`。测试数据仅写入系统临时目录，由父测试清理，不在仓库落库。已独立执行的 Windows 验收结果（Node v26.15.1 / pnpm 12.30.1）：类型检查与构建通过，测试共 9 项，8 项通过、0 项失败；仅 POSIX 权限用例因平台不同明确跳过。包 `@dreamora/core` 目前为私有包；从 `packages/core/dist/index.js` 导入 `MemoryStore`、`MemoryError` 和相应类型。
+
+`MemoryStore.open(absoluteFilename)` 只接受现有父目录中的本地 `.sqlite` 文件：缺失路径以独占创建，不能覆盖已有文件；现有空白、外部或版本不兼容数据库只读拒绝。每次 API 操作都要传入完整 scope，例如 `{ kind: "project", id: "stable-project-id" }`、`{ kind: "workspace", id: "stable-workspace-id" }` 或 `{ kind: "global", id: "user:$local" }`；没有缺失 scope 的全局回退。常用操作为 `store.create(scope, { memoryId, eventId, body, tags? })`、`store.get(scope, memoryId)`、`store.list(scope)`、`store.search(scope, { query, limit? })`、`store.update(scope, memoryId, { eventId, revision, body?, tags? })` 和 `store.remove(scope, memoryId, { eventId, revision })`。更新和删除要求当前 revision；已消费事件不能用来复活删除的 ID。使用结束后调用 `store.close()`。
+
+此接口是初始核心实现，不是已发布的稳定 API。SQLite 未加密，scope 只提供应用层逻辑隔离；POSIX 拒绝组/其他用户可访问的父目录及数据库文件，Windows 权限由宿主文件 ACL 管理。搜索仅为当前 scope 内区分大小写的字面子串匹配，不是分词、FTS 或语义搜索。来源解析、历史版本、画像、队列、备份、恢复、导入导出、自动抽取与召回均未实现。
 
 | 决策 | 默认行为 | 可配置或后续扩展 |
 | --- | --- | --- |
@@ -176,4 +184,4 @@ DSH 原生插件负责会话接入、工具权限、上下文传递和界面。�
 
 欢迎通过 [GitHub Issues 表单](https://github.com/ICU-bit/dreamora/issues/new/choose) 就设计、文档和供应商适配提出建议，遵循[贡献指南](../../CONTRIBUTING.md)与[行为准则](../../CODE_OF_CONDUCT.md)。安全边界见[安全策略](../../SECURITY.md)，不要在任何公开内容中发布私人资料。规划中的版本状态见[路线图](../../ROADMAP.md)，仓库采用 [Apache License 2.0](../../LICENSE)。
 
-以上为拟议能力，目前没有可安装版本或开发代码；定时提醒或通知也不在现有路线图中。
+以上仍主要为拟议能力；当前独立核心只通过合成数据验证，不代表完整首版已完成。定时提醒或通知也不在现有路线图中。

@@ -4,7 +4,7 @@
 
 **面向 AI 智能体的本地优先记忆，从 DeepSeek Harness（DSH）开始。**
 
-[English](README.md) · [路线图](ROADMAP.md) · [简体中文设计稿](docs/zh-CN/development.md) · [English design overview](docs/en/development.md)
+[English](README.md) · [路线图](ROADMAP.md) · [简体中文设计稿](docs/zh-CN/development.md) · [English design overview](docs/en/development.md) · [下次开发会话交接](HANDOFF.md)
 
 </div>
 
@@ -14,7 +14,7 @@ AI 对话会结束，但项目决策、工作偏好和经验教训不该在下�
 
 Dreamora 计划作为 DSH 原生插件与独立的记忆核心交付。目标是让智能体跨会话获得相关上下文，同时守住项目边界，让更正持续生效，并让用户掌握哪些数据会离开自己的电脑。
 
-**设计已获批，尚未开发，也未发布。** 目前没有可安装的包或公开 API。上面的设计文档描述的是拟定行为和验收目标，还不是已完成功能的说明。
+**设计已获批，基础核心实现已启动；尚未发布，也不是完整可安装产品。** 当前只有与 DSH 无关的 Node 26 SQLite 核心与本地合成测试。插件、会话接入、完整 alpha.1 和公开稳定 API 均未完成；设计链接仍主要描述拟定行为和验收目标。
 
 ## v0.1.0 希望交付什么
 
