@@ -108,7 +108,7 @@ test("real SQLite: body and tags roll back together when the event transaction f
       body: "合成：未提交正文。", tags: ["after"] }), /synthetic event failure/);
     assert.deepEqual(db.get(projectA, "rollback-target"), {
       scope: projectA, memoryId: "rollback-target", eventId: "rollback-create", revision: 1,
-      body: "合成：保留原文。", tags: ["before"],
+      body: "合成：保留原文。", tags: ["before"], sources: [],
     });
     const cleanup = new DatabaseSync(filename);
     try { cleanup.exec("DROP TRIGGER reject_synthetic_event"); }
@@ -118,15 +118,58 @@ test("real SQLite: body and tags roll back together when the event transaction f
   } finally { db.close(); }
 });
 
+test("a competing writer lock fails without poisoning the connection", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const first = MemoryStore.open(filename);
+  first.create(projectA, { memoryId: "lock-target", eventId: "lock-create", body: "合成：锁前内容。" });
+  const second = MemoryStore.open(filename);
+  const locker = new DatabaseSync(filename);
+  try {
+    locker.exec("BEGIN IMMEDIATE");
+    const change = { eventId: "lock-retry", revision: 1, body: "合成：锁后重试。" };
+    const reader = MemoryStore.open(filename);
+    try { assert.equal(reader.get(projectA, "lock-target")?.revision, 1); }
+    finally { reader.close(); }
+    rejected(() => second.update(projectA, "lock-target", change), "DATABASE_BUSY");
+    locker.exec("ROLLBACK");
+    assert.deepEqual(second.update(projectA, "lock-target", change), { outcome: "written", revision: 2 });
+    assert.equal(second.get(projectA, "lock-target")?.body, "合成：锁后重试。");
+  } finally {
+    if (locker.isTransaction) locker.exec("ROLLBACK");
+    locker.close();
+    second.close();
+    first.close();
+  }
+});
+
+test("an interrupted SQLite writer is recovered without applying its uncommitted body", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const initial = MemoryStore.open(filename);
+  initial.create(projectA, { memoryId: "crash-target", eventId: "crash-create", body: "合成：中断前内容。" });
+  initial.close();
+
+  const script = fileURLToPath(new URL("./sqlite-crash.mjs", import.meta.url));
+  childProcess.execFileSync(process.execPath, [script, filename], { stdio: "inherit", timeout: 30_000 });
+
+  const recovered = MemoryStore.open(filename);
+  try {
+    assert.equal(recovered.get(projectA, "crash-target")?.body, "合成：中断前内容。");
+    assert.equal(recovered.update(projectA, "crash-target", { eventId: "crash-retry", revision: 1, body: "合成：恢复后重试。" }).revision, 2);
+  } finally { recovered.close(); }
+});
+
 test("literal search keeps quote, slash and newline characters intact", (t) => {
   const { filename } = temporaryDatabase(t);
   const db = MemoryStore.open(filename);
   try {
     const body = "合成：引号 \"双引号\"、反斜线 \\ 与换行\n继续。";
     db.create(projectA, { memoryId: "quoted", eventId: "quoted-event", body });
+    db.create(projectA, { memoryId: "case-sensitive", eventId: "case-event", body: "Synthetic: SQLite stays case-sensitive." });
     assert.equal(db.search(projectA, { query: "\"双引号\"" })[0]?.memoryId, "quoted");
     assert.equal(db.search(projectA, { query: "反斜线 \\" })[0]?.memoryId, "quoted");
     assert.equal(db.search(projectA, { query: "换行\n继续" })[0]?.memoryId, "quoted");
+    assert.equal(db.search(projectA, { query: "SQLite" })[0]?.memoryId, "case-sensitive");
+    assert.deepEqual(db.search(projectA, { query: "sqlite" }), []);
     for (const query of ['\\"双引号\\"', "反斜线 \\\\", "换行\\n继续", "%", "_", "' OR 1=1 --"]) {
       assert.deepEqual(db.search(projectA, { query }), []);
     }
@@ -158,7 +201,7 @@ test("foreign and unsupported files are rejected without changing their schema o
   const valid = MemoryStore.open(unsupported);
   valid.close();
   const rawUnsupported = new DatabaseSync(unsupported);
-  try { rawUnsupported.exec("PRAGMA user_version = 2"); }
+  try { rawUnsupported.exec("PRAGMA user_version = 99"); }
   finally { rawUnsupported.close(); }
   const beforeUnsupported = snapshot(unsupported);
   rejected(() => MemoryStore.open(unsupported), "DATABASE_FORMAT");
@@ -170,6 +213,175 @@ test("foreign and unsupported files are rejected without changing their schema o
   const drifted = readFileSync(unsupported);
   rejected(() => MemoryStore.open(unsupported), "DATABASE_FORMAT");
   assert.deepEqual(readFileSync(unsupported), drifted);
+});
+
+test("a version-one library migrates to the current format without losing memories", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const current = MemoryStore.open(filename);
+  current.close();
+  const legacy = new DatabaseSync(filename);
+  try {
+    const currentEventSql = legacy.prepare("SELECT sql FROM sqlite_schema WHERE name = 'memory_events'").get()?.sql;
+    if (typeof currentEventSql !== "string") throw new Error("missing current event schema");
+    const legacyEventSql = currentEventSql.replace(
+      /,\s*created_at INTEGER NOT NULL DEFAULT 0 CHECK \(created_at >= 0\),\s*writer_kind TEXT NOT NULL CHECK \(writer_kind IN \('automatic', 'manual', 'legacy'\)\)/u, "");
+    assert.notEqual(legacyEventSql, currentEventSql);
+    legacy.exec("DROP TABLE memory_search; DROP INDEX evidence_by_memory; DROP TABLE memory_evidence; PRAGMA foreign_keys = OFF; BEGIN; ALTER TABLE memory_events RENAME TO memory_events_v2;");
+    legacy.exec(`${legacyEventSql};`);
+    legacy.exec("INSERT INTO memory_events (event_id, memory_id, action, revision) SELECT event_id, memory_id, action, revision FROM memory_events_v2; DROP TABLE memory_events_v2; PRAGMA user_version = 1; COMMIT; PRAGMA foreign_keys = ON;");
+    legacy.prepare("INSERT INTO memories (memory_id, scope_kind, scope_id, revision, body, tags_json) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("legacy-memory", "project", projectA.id, 1, "合成：迁移后仍存在。", "[]");
+    legacy.prepare("INSERT INTO memory_events (event_id, memory_id, action, revision) VALUES (?, ?, ?, ?)")
+      .run("legacy-create", "legacy-memory", "create", 1);
+  } finally { legacy.close(); }
+
+  const db = MemoryStore.open(filename);
+  try {
+    assert.equal(db.get(projectA, "legacy-memory")?.body, "合成：迁移后仍存在。");
+    assert.deepEqual(db.search(projectA, { query: "迁移后" }).map(memory => memory.memoryId), ["legacy-memory"]);
+    assert.equal(db.update(projectA, "legacy-memory", { eventId: "legacy-update", revision: 1, body: "合成：迁移后可继续写入。" }).revision, 2);
+  } finally { db.close(); }
+  const migrated = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 4);
+    assert.equal(migrated.prepare("SELECT created_at FROM memory_events WHERE event_id = ?").get("legacy-create")?.created_at, 0);
+    assert.equal(migrated.prepare("SELECT writer_kind FROM memory_events WHERE event_id = ?").get("legacy-create")?.writer_kind, "legacy");
+  } finally { migrated.close(); }
+});
+
+test("version-two libraries migrate event provenance while preserving event timestamps", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const current = MemoryStore.open(filename);
+  current.create(projectA, { memoryId: "v2-memory", eventId: "v2-create", body: "合成：v2 内容。" });
+  current.close();
+  const legacy = new DatabaseSync(filename);
+  const createdAt = 1720000000000;
+  try {
+    const currentEventSql = legacy.prepare("SELECT sql FROM sqlite_schema WHERE name = 'memory_events'").get()?.sql;
+    if (typeof currentEventSql !== "string") throw new Error("missing current event schema");
+    const v2EventSql = currentEventSql.replace(
+      /,\s*writer_kind TEXT NOT NULL CHECK \(writer_kind IN \('automatic', 'manual', 'legacy'\)\)/u, "");
+    assert.notEqual(v2EventSql, currentEventSql);
+    legacy.exec("DROP TABLE memory_search; DROP INDEX evidence_by_memory; DROP TABLE memory_evidence");
+    legacy.exec("ALTER TABLE memory_events RENAME TO memory_events_v3");
+    legacy.exec(v2EventSql);
+    legacy.exec("INSERT INTO memory_events (event_id, memory_id, action, revision, created_at) SELECT event_id, memory_id, action, revision, created_at FROM memory_events_v3; DROP TABLE memory_events_v3; PRAGMA user_version = 2");
+    legacy.prepare("UPDATE memory_events SET created_at=? WHERE event_id=?").run(createdAt, "v2-create");
+  } finally { legacy.close(); }
+
+  const migrated = MemoryStore.open(filename);
+  try {
+    assert.equal(migrated.get(projectA, "v2-memory")?.body, "合成：v2 内容。");
+    assert.deepEqual(migrated.get(projectA, "v2-memory")?.sources, []);
+    assert.deepEqual(migrated.search(projectA, { query: "v2 内容" }).map(memory => memory.memoryId), ["v2-memory"]);
+  } finally { migrated.close(); }
+  const verify = new DatabaseSync(filename, { readOnly: true });
+  try {
+    assert.equal(verify.prepare("PRAGMA user_version").get()?.user_version, 4);
+    const migratedEvent = verify.prepare("SELECT created_at, writer_kind FROM memory_events WHERE event_id = ?").get("v2-create");
+    assert.deepEqual({ ...migratedEvent }, { created_at: createdAt, writer_kind: "legacy" });
+  } finally { verify.close(); }
+});
+
+test("an inconsistent v2 database fails snapshot validation before DDL and can be retried after repair", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const current = MemoryStore.open(filename);
+  current.create(projectA, { memoryId: "migration-retry", eventId: "migration-retry-create", body: "合成：迁移恢复。" });
+  current.close();
+  const legacy = new DatabaseSync(filename);
+  try {
+    const currentEventSql = legacy.prepare("SELECT sql FROM sqlite_schema WHERE name = 'memory_events'").get()?.sql;
+    if (typeof currentEventSql !== "string") throw new Error("missing current event schema");
+    const v2EventSql = currentEventSql.replace(
+      /,\s*writer_kind TEXT NOT NULL CHECK \(writer_kind IN \('automatic', 'manual', 'legacy'\)\)/u, "");
+    legacy.exec("DROP TABLE memory_search; DROP INDEX evidence_by_memory; DROP TABLE memory_evidence; ALTER TABLE memory_events RENAME TO memory_events_v3");
+    legacy.exec(v2EventSql);
+    legacy.exec("INSERT INTO memory_events (event_id, memory_id, action, revision, created_at) SELECT event_id, memory_id, action, revision, created_at FROM memory_events_v3; DROP TABLE memory_events_v3; PRAGMA user_version = 2");
+    legacy.exec("PRAGMA foreign_keys = OFF; DELETE FROM memories WHERE memory_id = 'migration-retry'");
+  } finally { legacy.close(); }
+
+  const before = snapshot(filename);
+  rejected(() => MemoryStore.open(filename), "DATABASE_FORMAT");
+  assert.deepEqual(snapshot(filename), before, "failed migration must roll back schema and user_version");
+  const repair = new DatabaseSync(filename);
+  try {
+    repair.exec("PRAGMA foreign_keys = OFF");
+    repair.prepare("INSERT INTO memories (memory_id, scope_kind, scope_id, revision, body, tags_json) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("migration-retry", "project", projectA.id, 1, "合成：迁移恢复。", "[]");
+  } finally { repair.close(); }
+
+  const migrated = MemoryStore.open(filename);
+  try { assert.equal(migrated.get(projectA, "migration-retry")?.body, "合成：迁移恢复。"); }
+  finally { migrated.close(); }
+});
+
+test("source links are scoped through memories and manual corrections are versioned", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const db = MemoryStore.open(filename);
+  try {
+    db.create(projectA, { memoryId: "source-memory", eventId: "source-create", body: "合成：初始内容。",
+      sources: [{ kind: "message", id: "opaque-session-message-1" }] });
+    assert.deepEqual(db.get(projectA, "source-memory")?.sources, [{ kind: "message", id: "opaque-session-message-1" }]);
+    assert.equal(db.get(projectB, "source-memory"), undefined);
+
+    db.update(projectA, "source-memory", { eventId: "source-add", revision: 1,
+      addSources: [{ kind: "import", id: "opaque-export-record-7" }] });
+    assert.deepEqual(db.get(projectA, "source-memory")?.sources, [
+      { kind: "import", id: "opaque-export-record-7" }, { kind: "message", id: "opaque-session-message-1" },
+    ]);
+
+    db.correct(projectA, "source-memory", { eventId: "source-correct", revision: 2,
+      body: "合成：人工更正后的内容。", removeSources: [{ kind: "message", id: "opaque-session-message-1" }] });
+    assert.deepEqual(db.get(projectA, "source-memory"), {
+      scope: projectA, memoryId: "source-memory", eventId: "source-correct", revision: 3,
+      body: "合成：人工更正后的内容。", tags: [], sources: [{ kind: "import", id: "opaque-export-record-7" }],
+    });
+    rejected(() => db.update(projectA, "source-memory", { eventId: "queued-old-write", revision: 2,
+      body: "合成：旧后台任务不能覆盖更正。" }), "REVISION_CONFLICT");
+    const reopened = MemoryStore.open(filename);
+    try { assert.deepEqual(reopened.get(projectA, "source-memory")?.sources, [{ kind: "import", id: "opaque-export-record-7" }]); }
+    finally { reopened.close(); }
+
+    assert.equal(db.update(projectA, "source-memory", { eventId: "source-add", revision: 1,
+      addSources: [{ kind: "manual", id: "opaque-replay-must-not-add" }] }).outcome, "replayed");
+    assert.deepEqual(db.get(projectA, "source-memory")?.sources, [{ kind: "import", id: "opaque-export-record-7" }]);
+
+    const raw = new DatabaseSync(filename, { readOnly: true });
+    try { assert.equal(raw.prepare("SELECT writer_kind FROM memory_events WHERE event_id = ?").get("source-correct")?.writer_kind, "manual"); }
+    finally { raw.close(); }
+
+    db.remove(projectA, "source-memory", { eventId: "source-delete", revision: 3 });
+    assert.equal(db.get(projectA, "source-memory"), undefined);
+    assert.equal(db.list(projectA).length, 0);
+    const deleted = new DatabaseSync(filename, { readOnly: true });
+    try {
+      assert.equal(deleted.prepare("SELECT count(*) AS n FROM memory_evidence WHERE memory_id = ?").get("source-memory")?.n, 0);
+      assert.equal(deleted.prepare("SELECT body, is_deleted FROM memories WHERE memory_id = ?").get("source-memory")?.is_deleted, 1);
+    } finally { deleted.close(); }
+    rejected(() => db.update(projectA, "source-memory", { eventId: "source-late", revision: 4,
+      addSources: [{ kind: "manual", id: "opaque-late" }] }), "MEMORY_DELETED");
+  } finally { db.close(); }
+});
+
+test("an evidence insert failure rolls back body, event and search index", (t) => {
+  const { filename } = temporaryDatabase(t);
+  const db = MemoryStore.open(filename);
+  try {
+    db.create(projectA, { memoryId: "source-rollback", eventId: "source-rollback-create", body: "合成：旧内容。",
+      sources: [{ kind: "manual", id: "opaque-before" }] });
+    const raw = new DatabaseSync(filename);
+    try { raw.exec("CREATE TRIGGER reject_synthetic_evidence BEFORE INSERT ON memory_evidence WHEN NEW.source_id = 'opaque-after' BEGIN SELECT RAISE(ABORT, 'synthetic evidence failure'); END"); }
+    finally { raw.close(); }
+    assert.throws(() => db.correct(projectA, "source-rollback", { eventId: "source-explode", revision: 1,
+      body: "合成：不能提交。", addSources: [{ kind: "message", id: "opaque-after" }],
+      removeSources: [{ kind: "manual", id: "opaque-before" }] }), /synthetic evidence failure/);
+    assert.deepEqual(db.get(projectA, "source-rollback"), {
+      scope: projectA, memoryId: "source-rollback", eventId: "source-rollback-create", revision: 1,
+      body: "合成：旧内容。", tags: [], sources: [{ kind: "manual", id: "opaque-before" }],
+    });
+    assert.deepEqual(db.search(projectA, { query: "旧内容。" }).map(memory => memory.memoryId), ["source-rollback"]);
+    assert.deepEqual(db.search(projectA, { query: "不能提交" }), []);
+  } finally { db.close(); }
 });
 
 test("a blocked rollback journal makes initial creation fail without leaving a reserved file", (t) => {
@@ -200,6 +412,25 @@ test("repository descendants cannot become test database paths", (t) => {
   const db = MemoryStore.open(filename);
   try { assert.equal(db.list(projectA).length, 0); }
   finally { db.close(); }
+});
+
+test("the default library uses an isolated user-data subdirectory", (t) => {
+  const { dir } = temporaryDatabase(t);
+  const db = MemoryStore.openDefault({ dataDirectory: dir });
+  try {
+    db.create(projectA, { memoryId: "default-path", eventId: "default-create", body: "合成：默认位置。" });
+    assert.equal(db.get(projectA, "default-path")?.body, "合成：默认位置。");
+  } finally { db.close(); }
+  assert.equal(existsSync(join(dir, "Dreamora", "memory.sqlite")), true);
+  const reopened = MemoryStore.openDefault({ dataDirectory: dir });
+  try { assert.equal(reopened.list(projectB).length, 0); }
+  finally { reopened.close(); }
+});
+
+test("default path construction rejects repository roots before creating folders", () => {
+  const repository = fileURLToPath(new URL("..", import.meta.url));
+  rejected(() => MemoryStore.openDefault({ dataDirectory: repository }), "DATABASE_LOCATION");
+  assert.equal(existsSync(join(repository, "Dreamora")), false);
 });
 
 test("each operation requires an exact explicit scope and closed stores fail", (t) => {

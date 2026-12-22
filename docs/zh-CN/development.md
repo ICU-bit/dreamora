@@ -1,6 +1,6 @@
 # Dreamora · 如我所梦｜开发设计与路线图
 
-**状态：设计已批准，基础实现已启动；尚未发布，也不是完整可安装产品。** 当前只完成了与 DSH 无关的 Node 26 / TypeScript SQLite 核心及合成测试。尚未实现 DSH 插件、会话接入、完整 alpha.1、导入导出或界面。本文后续条款仍是设计稿与验收目标，不能视为已实现功能。
+**状态：独立 Core 开发中，尚未发布。** 已有本地检索、来源引用、版本化更正、单范围数据交换和全库快照。没有可安装的 DSH 插件、会话接入或界面，尚未达到 alpha.1。第 1 节记录实际实现，后续设计和验收目标不代表已交付。
 
 首个目标是让 Windows 版 DeepSeek Harness（DSH）拥有可靠的跨会话长期记忆。按跨平台设计，其他平台分别验证。文件导航：[中文主页](../../README.zh-CN.md) · [English README](../../README.md) · [English design overview](../en/development.md) · [路线图](../../ROADMAP.md)。
 
@@ -8,15 +8,42 @@
 
 DSH 原生插件负责会话接入、工具权限、上下文传递和界面。独立的 Dreamora Core 负责抽取、存储、检索、证据与记忆演化。核心不依赖 DSH 会话对象，便于未来接入 MCP 等客户端。基础功能不要求用户另装常驻服务。
 
-技术基线：TypeScript、Cordis、React、Node 内置 SQLite。已实现的独立核心只使用 Node 26 内置 SQLite，无运行时外部服务；提供显式 scope 的创建、读取、列表、字面子串搜索、版本化更正和删除，并以事务保存事件。仅在 Windows、Node v26.15.1 上通过本地合成测试验证真实文件重开、项目隔离、旧版本拒绝、删除和事务回滚；尚未验证其他平台、实际产品负载、性能或 DSH 插件加载。中文分词 FTS5、模型能力与本节其他规划尚未实现。
+技术基线：TypeScript、Cordis、React、Node 内置 SQLite。目前独立核心仅使用 Node 内置能力，不依赖外部服务；调用是同步的。Windows 上已验证合成数据场景，其他平台、真实负载、插件加载和模型能力未验收。
 
 ### 当前开发核心的本地验证（非产品安装指南）
 
-仓库根目录使用 pnpm 12；要求 Node.js 26 或更高版本。依赖是开发期 TypeScript 和 Node 类型声明，运行期不安装 npm 包或外部服务。执行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm run build` 和 `pnpm test`。测试数据仅写入系统临时目录，由父测试清理，不在仓库落库。已独立执行的 Windows 验收结果（Node v26.15.1 / pnpm 12.30.1）：类型检查与构建通过，测试共 9 项，8 项通过、0 项失败；仅 POSIX 权限用例因平台不同明确跳过。包 `@dreamora/core` 目前为私有包；从 `packages/core/dist/index.js` 导入 `MemoryStore`、`MemoryError` 和相应类型。
+仓库根目录使用 pnpm 12、Node.js 26+（需 SQLite FTS5 trigram 和中文 ICU 分词）。执行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm run build` 和 `pnpm test`。合成数据仅写入系统临时目录，由父测试清理。Windows、Node v26.15.1、pnpm 12.30.1：类型检查与构建通过，30 项测试中 29 项通过、0 项失败、1 项 POSIX 权限用例跳过。`@dreamora/core` 是私有开发包，从 `packages/core/dist/index.js` 导入 `MemoryStore`、`MemoryError`、`createScope` 和相应类型。
 
-`MemoryStore.open(absoluteFilename)` 只接受现有父目录中的本地 `.sqlite` 文件：缺失路径以独占创建，不能覆盖已有文件；现有空白、外部或版本不兼容数据库只读拒绝。每次 API 操作都要传入完整 scope，例如 `{ kind: "project", id: "stable-project-id" }`、`{ kind: "workspace", id: "stable-workspace-id" }` 或 `{ kind: "global", id: "user:$local" }`；没有缺失 scope 的全局回退。常用操作为 `store.create(scope, { memoryId, eventId, body, tags? })`、`store.get(scope, memoryId)`、`store.list(scope)`、`store.search(scope, { query, limit? })`、`store.update(scope, memoryId, { eventId, revision, body?, tags? })` 和 `store.remove(scope, memoryId, { eventId, revision })`。更新和删除要求当前 revision；已消费事件不能用来复活删除的 ID。使用结束后调用 `store.close()`。
+`MemoryStore.open(absoluteFilename)` 只接受现有父目录中的本地 `.sqlite` 文件：缺失路径以独占创建，不能覆盖已有文件；现有空白、外部或版本不兼容数据库只读拒绝。`MemoryStore.openDefault()` 使用系统用户数据目录下的 `Dreamora/memory.sqlite`，并允许宿主通过 `dataDirectory` 显式覆盖；测试应传入系统临时目录，不能触碰真实用户库。每次 API 操作都要传入完整 scope，例如 `{ kind: "project", id: "stable-project-id" }`、`{ kind: "workspace", id: "stable-workspace-id" }` 或 `{ kind: "global", id: "user:$local" }`；宿主适配器负责提供不透明、稳定的项目/工作区 ID，Core 不从会话对象或路径自行推导，也没有缺失 scope 的全局回退。可用 `createScope(kind, id)` 复用同一验证。常用操作为 `store.create(scope, { memoryId, eventId, body, tags?, sources? })`、`store.get(scope, memoryId)`、`store.list(scope)`、`store.search(scope, { query, limit? })`、`store.update(scope, memoryId, { eventId, revision, body?, tags?, addSources?, removeSources? })`、`store.correct(...)` 和 `store.remove(scope, memoryId, { eventId, revision })`。来源为不透明 `{ kind: "message" | "import" | "manual", id }` 引用，Core 不保存消息正文；来源链接增删与记忆更新共享 revision 和事务。`correct` 将事件标记为 manual，旧 revision 的后台写入会冲突。删除清除正文、标签及来源链接并保留墓碑；已消费事件重放只返回回执、不再改链接。使用结束后调用 `store.close()`。
 
-此接口是初始核心实现，不是已发布的稳定 API。SQLite 未加密，scope 只提供应用层逻辑隔离；POSIX 拒绝组/其他用户可访问的父目录及数据库文件，Windows 权限由宿主文件 ACL 管理。搜索仅为当前 scope 内区分大小写的字面子串匹配，不是分词、FTS 或语义搜索。来源解析、历史版本、画像、队列、备份、恢复、导入导出、自动抽取与召回均未实现。
+每条记忆最多关联 128 个不同来源。`create`、`update` 将写入通道标为 `automatic`，`correct`、`remove` 标为 `manual`；标记不是身份认证。后台任务须携带入队时的 revision，不能在冲突后套用新版号强写。相同事件标识重放只确认原操作，不比较或重放正文；改变内容应使用新事件 ID。锁等待约 5 秒后，事务返回 `DATABASE_BUSY`，可重试原命令。
+
+### 检索与本地测量
+
+- `search(scope, { query, limit? })` 保持大小写敏感的字面子串语义。至少 3 个 Unicode 码点用 FTS5 trigram 筛选，再核对正文；短词在当前范围内用 `instr` 匹配。
+- `searchWords(scope, { query, limit? })` 用 `Intl.Segmenter('zh-CN')` 只切分查询，最多 16 个不同词。所有词必须出现在同一条有效正文中，不要求连续。完整短语优先，再按正文长度、记忆 ID 排序。两个接口默认 20 条，范围 1–100。不是语义检索。
+- `pnpm run bench:search`：两个项目各 5,000 条合成短记忆，每组预热 5 次、测量 100 次，均命中授权范围内 10 条。本机一次运行 P95：字面「数据迁移」0.78 ms、短词「快照」2.62 ms、分词「快照 SQLite」0.81 ms。库文件 6,721,536 字节，含 FTS5 表 2,564,096 字节（`dbstat`）。不代表真实项目、冷启动或并发性能承诺。
+
+### 单范围交换与全库快照
+
+| 操作 | 行为与限制 |
+| --- | --- |
+| `store.exportJson(scope)` | 返回 `dreamora-memory` v1 字符串，含当前状态、当前事件元数据、来源引用及无正文的墓碑，不含完整事件历史。上限 10,000 条、20,000,000 个 UTF-16 码元，超限报错而非截断。 |
+| `store.previewImport(scope, text)` | 只读列出来源和目标范围、总数、预计新增、相同项及冲突。范围必须完全一致，不重新映射。 |
+| `store.importJson(scope, text)` | 宿主应在预览确认后调用。写事务内重新检查，仅新增未占用标识，跳过相同项和冲突；不覆盖本地更正、删除或墓碑。任一实际写入失败则整批回滚。只按标识与当前记录判断，不做语义去重。 |
+| `store.exportMarkdown(scope)` | 仅输出可读的当前正文、标签与版本，不回读，不监听文件。 |
+| `store.backupTo(destination)` | **跨全部范围**的管理操作，不是普通导出。使用 SQLite `VACUUM INTO` 生成快照并校验，目标必须是可信本地目录中不存在的绝对 `.sqlite` 路径，文件系统需支持硬链接。 |
+| `MemoryStore.restoreBackup(source, destination, { acknowledgeRollback: true })` | 旧快照可能让已删除内容重现。宿主必须先警示并确认。只恢复到新文件，不覆盖、不自动切换现用库；随后可单独 `open` 复查。 |
+
+数据库格式为 v4。打开 v1/v2/v3 时，在写锁下先于原库旁生成并验证 `.pre-v<旧版本>-<随机标识>.sqlite` 快照，失败不升级。迁移逐版在同一事务内完成，提交前验证结构和数据，保留原事件时间（v1 未知记为 0）及墓碑，v1/v2 事件标为 `legacy`。已验证 DDL 异常回滚和迁移子进程中断重试。仅当 SQLite 明确要求回滚、文件头与日志均符合检查时才允许 SQLite 恢复热日志。升级快照不自动轮换，需按敏感数据管理。
+
+### DSH 宿主作用域调查结论
+
+在已安装的 DSH `0.3.0-rc.4` 运行时中，Host `workspaceRegistry` 提供持久 Workspace 的 `id`、规范化 `path`、列表、按 ID 获取和按路径解析；目前它是最接近首版项目边界的宿主标识来源。`workingDirectory` 是每个会话可变的 cwd，不能当作稳定项目 ID；运行时也未发现通用的 project 服务或稳定本地 user ID。Core 因此只接受宿主适配器传入的不透明 ID：优先使用 WorkspaceId，需要区分 Workspace 内项目时由宿主另建持久 projectId 映射，不对路径做哈希推断。Workspace 删除后重建是否复用 ID、Client 是否可直接订阅 Host follow，以及账号身份服务的实际挂载仍未验证；插件实现前必须把这些生命周期和空值语义写入适配契约。
+
+适配器须在授权范围内按会话归属解析 WorkspaceId，映射不唯一、缺失或删除时停止对应范围操作，不能按同名路径继承或回退全局。来源 ID 需能区分不同会话的同名消息，回查前重新授权。上述宿主接入尚未实现。
+
+SQLite、导出与备份均未加密，scope 仅提供逻辑隔离；POSIX 拒绝组或其他用户可访问的父目录及数据库文件，Windows 依赖宿主 ACL。Core 没有独立原文或凭据字段，也不会自动识别正文、标签或来源 ID 中的敏感信息，调用方必须先筛选。历史正文、画像、队列、周期备份、自动抽取和自动召回未实现。
 
 | 决策 | 默认行为 | 可配置或后续扩展 |
 | --- | --- | --- |

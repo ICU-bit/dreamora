@@ -16,6 +16,7 @@
   "scripts": {
     "typecheck": "tsc -p packages/core/tsconfig.json --emitDeclarationOnly && tsc --noEmit -p tsconfig.tests.json",
     "build": "pnpm -r run build",
-    "test": "pnpm run build && node --test test/sqlite.test.mjs"
+    "test": "pnpm run build && node --test \"test/*.test.mjs\"",
+    "bench:search": "pnpm run build && node --test test/search.bench.mjs"
   }
 }
