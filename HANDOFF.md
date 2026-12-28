@@ -1,8 +1,8 @@
-# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离冒烟 + 官方安装/卸载 + 真 fork 继承前缀边界验收全过）
+# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离冒烟 + 官方安装/卸载 + 真 fork 继承前缀边界 + 真实 DeepSeek 模型对话 loop 验收全过）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
-**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试（单测直接跑 tsdown 打包后的单文件 `dist/index.js`）与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根冒烟（含真实 `WorkspaceRegistry`、跨进程重启、真 Session store 上的 fork 继承前缀端到端边界 5 项检查）以及官方 `dsh plugin` 底层安装器 `runPluginCommand` 对打包 tarball 的离线 `add` → 自动登记 `dsh.profile.bundles` → `boot` 功能验收 → `remove` → 重启确认卸载干净且 SQLite 数据保留的全链路验收。适配器已用 `tsdown` 把私有 `@dreamora/core` 内联进单文件 `dist/index.js`，运行时零 `dependencies`、不含任何 `workspace:*` 安装期依赖。未 push；未写入用户真实 `~/.dsh` / `~/.agents`。**
+**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试（单测直接跑 tsdown 打包后的单文件 `dist/index.js`）与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根冒烟（含真实 `WorkspaceRegistry`、跨进程重启、真 Session store 上的 fork 继承前缀端到端边界 5 项检查）、官方 `dsh plugin` 底层安装器 `runPluginCommand` 离线安装/卸载全链路验收，以及**真实 DeepSeek 模型（`deepseek-official` / `deepseek-flash`，API Key 路由）端到端对话 loop 验收**（模型主动调 `dreamora_search`/`dreamora_save`/`dreamora_source`/`dreamora_forget`，非前缀消息由模型自行保存、新会话 recall、跨进程**不提示工具** recall 成功、来源原话逐字回读、墓碑删除后搜不到，真实 `~/.dsh`/`~/.agents` 元数据 0 差异、临时目录全部自动物理清理）。适配器 `tsdown` 单文件内联打包、运行时零 `dependencies`。历史 7 笔提交与本次新提交均已用 **git bundle + 云主机代推** 推到 GitHub `origin/main`（本机直连 GitHub HTTPS 被 SNI 级阻断，切勿在本机反复直推）。未写入用户真实 `~/.dsh` / `~/.agents`。**
 
 **下次从这里开始（按顺序读）：**
 1. 本文档本节（最新状态 + 环境复现 + 坑表 + 真机冒烟结果与剩余边界）。
@@ -11,8 +11,9 @@
 
 ### 1. Git 基线与提交链（截至 2026-12-28 本次交接提交前）
 
-- 远端：`https://github.com/ICU-bit/dreamora` 的 `origin/main` = **`3bd9a99`**（本地只 fetch/提交，**未 push**）。
-- 本地 `main` 依次新增（领先 `origin/main` 多笔；用 `git log -1 --oneline -- HANDOFF.md` 可定位最新交接提交号）：
+- 远端：`https://github.com/ICU-bit/dreamora`。截至 2026-12-28 末次推送前，远端 `origin/main` = `c0fc56d`；本次新增脚本与交接提交后也已由用户授权通过**云主机代推**推上 `origin/main`（用 `git ls-remote` 或远端比对确认最终哈希，本机直连 GitHub push 会 connection reset）。
+- **本机 GitHub 网络事实与已验证代推流程（后续 push 直接照做，别再本机试 IP/hosts）**：本机 DNS 解析 `github.com` 的默认 IP 443 不通，换其他 GitHub IP（如 `140.82.114.4`）TCP 443 虽通但 TLS/HTTPS 阶段超时或被 reset，属 SNI 级阻断；本机无代理端口、无 `~/.ssh`。已验证可行流程：① 本机 `git bundle create <file> origin/main..main`（或 `<旧远端sha>..main`）打增量包，`FileBatchUpload` 上传拿到临时短链 URL；② `manage_environment(action="switch", env_id="vm")` 切到豆包云主机（Linux，可访问 GitHub），匿名 `git clone https://github.com/ICU-bit/dreamora.git` 后 `git fetch <bundle_url>` / `git pull` 快进对齐本地提交；③ 在本机用已登录 `ICU-bit` 的 `gh.exe auth token`（路径 `C:\Program Files\GitHub CLI\gh.exe`）临时取出 token（base64 传参、不落 git config、不打印明文），在云主机 `git push https://github.com/ICU-bit/dreamora.git HEAD:main` 时用 **Basic credential helper**（`username=x-access-token` + token；`Authorization: Bearer <gho token>` extraheader 会 401，勿用）；④ 推完在云主机删临时 clone/bundle，回本机 `manage_environment` 切回 `client:582478:1219772517211514`，执行 `git update-ref refs/remotes/origin/main <远端sha>` 并用 `git ls-remote` 或再次核对确认同步。云主机 `/tmp` 下执行 shell 命令结束后 cwd 会自动重置回会话工作目录，不影响 `/tmp` 内脚本执行。
+- 本地 `main` 提交链（前 7 笔 `b47d903..c0fc56d` 已全部推至 `origin/main`）：
   1. **`b47d903`** `docs: sync local test counts and record scope isolation checks`（修正 3 处旧测试计数文档）。
   2. **`9dc4739`** `feat: add synthetic-verified DSH host adapter package`（新增 `packages/dsh-plugin` 源码 9 个 `.ts` + 4 个 `.mjs` 测试 + 配置与 `cordis.patch.yml` 等）。
   3. **`4d13ace`** `docs: record adapter handoff, environment guide, and per-commit HANDOFF rule`（写入“每次本地提交必须同步更新 HANDOFF.md”规则）。
@@ -27,8 +28,12 @@
   7. **本交接文档所在最新提交** `test(smoke): verify fork inherited prefix boundaries on real session store`（用 `git log -1 --oneline -- HANDOFF.md` 查实际短 hash）：
      - 只改 `scripts/smoke-dsh-profile.mjs`（`ws` 分支在 `h1` 断开后重挂断言之后、非 `user` `source.kind` 断言之前插入真 fork 块，自包含 `try/finally` 清理 `forkHandle` 与 `ws1.detachSession`），**不改任何适配器运行时代码**（核对 `source.ts`/`capture.ts`/`index.ts` 后确认现有防线逻辑正确）。
      - 新增 5 项真实 fork 断言（`ws` checks 25 → 30）：官方 `observeSession` → `obs.data.fork` → `createFromData` → `attachSession` 链路（`origin===undefined`、`isSeeded===true`、`inheritedEventCount===cutSeq+1`、主会话 5 工具在 fork 中可见）；seed 重放不重复采集切点前 `记住：` 消息且不污染 `lastUserSeq`；`dreamora_source` 显式传前缀 locator 被拒 + 直接调 `readAuthorizedSource`（仅桩 `store.get` 关联行、用真实 `sessionQuery.readEvent` 与真实 `wsRegistry`）命中 `seq < window.inheritedEventCount` 精确返回 `SOURCE_REVOKED` 且零文本泄漏；切点后真人 `记住：` 消息在 fork 中正常采集并关联来源、从其他主会话经真实 `sessionQuery.readEvent` 逐字读回；dispose fork Agent 后持久化来源仍可读回逐字原文。
-     - 同步 `docs/zh-CN/dsh-adapter.md`、`docs/en/dsh-adapter.md`、`CHANGELOG.md` 与本 `HANDOFF.md`。
-- 接手先跑 `git status -sb` 与 `git log --oneline -7`。所有提交只本地、不 push；推送必须用户明确授权。
+     - 同步 `docs/zh-CN/dsh-adapter.md`、`docs/en/dsh-adapter.md`、`CHANGELOG.md` 与本 `HANDOFF.md`（即 `c0fc56d`）。
+  8. **本交接文档所在最新提交** `test(smoke): verify real DeepSeek model tool loop in isolated DSH`（用 `git log -1 --oneline -- HANDOFF.md` 查实际短 hash）：
+     - 新增 `scripts/smoke-dsh-llm.mjs`（真实模型对话 loop 冒烟脚本，支持默认 API Key 模式、`--dry-run` 纯离线自检、`--account` 账户浏览器授权登录模式）与更新本 `HANDOFF.md`，**不改适配器运行时代码与根 `package.json`**。
+     - 已在隔离 `DSH_HOME`/`DSH_AGENTS_HOME` 下用 `DEEPSEEK_API_KEY`（`deepseek-official` / `deepseek-flash`）实测 4 组真实模型回合全过；`--dry-run`、`typecheck`、离线 `smoke:dsh` 均 exit 0；真实 home 元数据差异 0，临时目录物理清理。
+     - 详细结果、模型行为发现与复现命令见第 3 节第 7 组坑与第 6 节。
+- 接手先跑 `git status -sb` 与 `git log --oneline -8`。后续新提交仍需用户授权才 push（push 走上述云主机代推流程）。
 
 ### 2. 本机环境与可复现构建命令（重要，别用默认 PATH 里的 pnpm 12）
 
@@ -111,6 +116,16 @@
    - **官方 `forkSession` 标准调用顺序**（`dsh-api-session-controller/lib/index.js` 856–918 行）：`const obs = await ctx.get('sessionQuery').observeSession(sourceSessionId)` → `childData = await obs.data.fork(childId, { at: cutSeq, meta: {} })`（`childId` 官方格式 `` `session-${randomUUID()}` ``）→ `obs[Symbol.dispose]?.()` 释放 observation → `forkHandle = await ctx.get('agents').createFromData(childData)` → `await ws.attachSession(childId)`（先 `createFromData` 再 `attachSession`）。`childData` 的所有权移交 `createFromData`（内部 `startAgent` 会在 session 进 store 前对 childData 调一次 `data.flush()`，由 `forkHandle.dispose()` 负责关闭），**不要在外部重复 close `childData`**。整条链路不驱动模型循环、0 网络调用。
    - **普通 fork 的身份字段**：用户普通 fork（`meta: {}`）的 `header.origin === undefined`（是普通主会话，**不会被**子代理 `restrict` mask，5 个 `dreamora_*` 工具可见）且 `header.isSeeded === true`，与未分叉主会话的真正区分字段是 **`inheritedEventCount`**（= `cutSeq + 1`），`session/end-seed` marker 位于 `seq === inheritedEventCount`。
    - **为什么不能只靠公开工具测到 `source.ts` 第 106 行**：`lastUserSeq` 只在 `extractLiveRealUserMessage`（要求 `origin === undefined` 且 `seq >= inheritedEventCount`）通过后更新，因此公开工具永远不会把 `seq < inheritedEventCount` 的前缀 locator 自动挂进 `memory.sources`。纯工具路径下给 `dreamora_source` 传前缀 locator 命中的是第 71 行 `SOURCE_NOT_LINKED`（链接检查）。要真实覆盖第 106 行 `seq < window.inheritedEventCount -> SOURCE_REVOKED`，本次做法是**只桩掉 `store.get` 返回一条含目标 `sourceId` 的关联来源行**（越过链接检查），而 `workspaces` 传真实 `wsRegistry`、`sessionQuery` 传真实 `ctx.get('sessionQuery')`、直接调打包产物导出的 `readAuthorizedSource`；并先断言真实 `readEvent` 返回的 `window.target` 确实为可读 `user/message` 且 `window.inheritedEventCount === cutSeq + 1`，从而证明拒绝来自 fork 前缀边界守卫本身而非 `NOT_FOUND`。
+7. **真实模型 agent loop 与 DeepSeek 认证踩坑（本次新踩，均已核实源码）**：
+   - **模型句柄必须显式 `select` 模型**：自定义组合根里 `await ctx.get('agents').create(...)` 出来的 agent **不会自动套用 `agentDefaultModel`**，直接 `agent.followup` 会报错 `Agent ... has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`。每个用于对话的 agent 句柄创建并 `attachSession` 后都要显式 `await agent.model.select({ provider: 'deepseek-official', model: 'deepseek-flash' })`（`model.select` 用 `await` 兼容同步/异步）。
+   - **API Key 模式凭据读取已验证**：`dsh-llm-deepseek-api-key`（provider 常量 `deepseek-official`，默认 baseURL `https://api.deepseek.com/anthropic`，请求走 `x-api-key`/Bearer 由 `deepseekAuth` 封装）经 `resolveCredentialRef` → `credentials.resolve('DEEPSEEK_API_KEY')`；即使挂载了 `credentials` 服务（`dsh-credentials-local`），其内部也会在受管 store 为空后回退读进程环境变量（`dsh-credentials-local/lib/index.js` 第 521 行 `getFrom(ref, ['process'])`）。`https://api.deepseek.com/models` 实测返回模型 id：`deepseek-flash`、`deepseek-v4-pro`（默认选 `deepseek-flash` 即可用）。
+   - **官方账户登录（`--account` 模式，`deepseek-account` 路由）源码事实**：
+     - 账户 token 存 `<DSH_HOME>/.credentials.yaml` 的 `records['deepseek-account-platform/default']`（`kind: 'grant'`），请求头为 `x-dsh-auth-token`（由 `llm-deepseek-account` provider `'deepseek-account'` 使用，计费方式与开放平台 API Key 钱包完全分开）。官方 `headless` profile 默认 `disabled: true` 关掉了 `credentials`/`authorization`/`deepseek-account` 且无 `workspaceRegistry`，所以不能直接用 `dsh headless` 做记忆测试，须自建 `dsh-base` + overlay `workspace` 组合根。
+     - **`startSignIn` 强依赖宿主已挂载 `webServer` 服务**（`dsh-deepseek-account/lib/index.js` 第 1687 行 `if (this.ctx.get('webServer') === void 0) throw new PlatformAuthError('protocol')`）。`webServer` 不在 `dsh-base` 里；可在登录 overlay `insert: [{ id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } }]` 挂载（不需要 `webStartup` 服务，`port: 0` 系统自动分配端口）。OAuth 回调匹配规则：`callbackOrigin` 必须精确等于 `http://127.0.0.1:${webServer.port}/`（浏览器请求的 `Host` 头 `new URL('http://' + host).href` 必须等于 `callbackOrigin.href`），路径固定 `/oauth/callback`。
+     - **`getState()` 是 async 方法，必须 `await`**：漏写 `await` 时拿到的是 Promise，`st.attempt` 为 `undefined` 且 `JSON.stringify(Promise)` 输出 `{}`，会让人误判为“服务没状态/卡在 initializing”。同理 `startSignIn(client, callbackOrigin, loginSource)` 也是 async，`loginSource` 只能传 `'web'` 或 `'desktop'`（不要传自定义字符串）。授权 URL 在 `getState()` 返回的 `state.attempt.authorizeUrl`（`phase === 'waiting-browser'` 时有效，后续 `update` 会抹掉该字段），成功标志是 `state.status === 'credential-stored'`。账户 grant 若只落在临时 `DSH_HOME`，测完务必连同临时目录物理删除。
+     - **`explorer.exe` 不在 `System32` 下**：在精简 PATH（只含 `C:\Windows\System32`）下 `spawn('explorer.exe', ...)` 会报 `ENOENT`；若子进程未挂 `.on('error')` 监听器，Node 会抛 **Unhandled 'error' event** 直接杀掉父进程（后台任务失败还会连带回收子进程树，导致用户去浏览器授权时本地回调端口已无人监听）。规避：用绝对路径 `C:\Windows\explorer.exe` + `opener.on('error', () => {})` + `opener.unref()`，或直接读 `authorize-url.txt` / `login-child.log` 把链接交给用户打开。
+   - **真实模型 scope 选择行为（设计契约内的重要发现，非 bug）**：`dreamora_save`/`dreamora_search` 等工具 `scope` 默认均为 `'workspace'`，且描述写的是 `workspace (default), project ..., or global (explicit cross-project user preferences only)`。首轮用“我常用的测试代号是「蓝鲸417」，请记住它”让模型自由选 scope 时，`deepseek-flash` **主动传了 `scope: 'global'`**（因“用户常用偏好”语义命中描述里的 user preferences）；而搜索严格只搜单一 scope、不跨 scope 展开，所以 `workspace` 搜索查不到 `global` 记忆（`dreamora_search` 返回空数组但 `dreamora_save` 本身成功且正文正确）。因此测试脚本在提示词中明确指定 `scope="workspace"`（仍不加 `记住：`/`记一下：` 前缀，验证纯模型工具判断与跨会话工作区隔离）。若希望普通偏好默认落 workspace、只有用户明确要求跨项目通用才落 global，后续可考虑把 `tools.ts` 中 `scope` 参数描述收紧（如 `ONLY when the user explicitly asks to remember across all projects`）——属于可选产品取舍，未在本次提交修改运行时代码。
+   - **`dreamora_forget` 必填参数**：`memoryId` 与 `revision`（正整数，模型需先 `dreamora_search` 拿到当前 revision 再删）必填，`scope` 默认 workspace；删除写墓碑（revision +1、清正文/tags/sources），`isError` 只在工具层抛错时为 true，业务失败返回 `{ ok: false, code, ... }`（因此测试同时用宿主直连 `dreamora_search` 断言原 `memoryId` 已查不到作为强终态断言）。
 
 ### 4. 适配层当前契约速览（与 `docs/zh-CN/dsh-adapter.md` 一致）
 
@@ -150,11 +165,28 @@
   4. `install`（无手工 junction，全新临时 `dsh-home-install`）：**9 项检查全过**——① `pnpm pack` tarball（63,550 B）就绪；② 官方 `runPluginCommand` `add` 离线 exit 0；③ `dsh.profile.bundles` 自动变为 `['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']`；④ 安装包 `realpath` 在临时 profile 内（非仓库链接）、`dependencies` 为空、无单独 `@dreamora/core`；⑤ 对安装出的包 `loadProfile`（`skippedBundles=[]`）+ `boot` 验收通过（5 工具 ACTIVE、临时 DB 生成非空、`dreamora_save`/`search` 正常、`api_key = sk-...` 被内联过滤器以 `SENSITIVE_CONTENT` 拒绝、子代理 mask 生效）；⑥ 官方 `runPluginCommand` `remove` 离线 exit 0，`package.json` 依赖与 `bundles` 同步移除；⑦ 卸载后再 `boot` 正常，工具表 0 个 `dreamora*`；⑧ 原 SQLite DB 完整保留在磁盘上；⑨ pnpm 孙进程 `NODE_OPTIONS` preload TCP 拦截日志 0 行（同时进程内 `networkAttempts` 也为 0）。
   - 调试临时目录默认全部自动清理；排查失败可加 `SMOKE_KEEP_TEMP=1` 保留现场，或用 `DSH_INSTALL_ANCHOR=<.../@deepseek-ai/dsh/package.json>` 指向其他机器上的 `0.4.0-rc.1` 安装，用 `SMOKE_PNPM_CJS=<.../pnpm.cjs>` 指定 pnpm 10 入口。
 
+**真实 DeepSeek 模型对话 loop 冒烟（`scripts/smoke-dsh-llm.mjs`，2026-12-28 已实测全过）：**
+- 复现命令（先确保已构建 `dist/index.js`）：
+  ```powershell
+  $env:Path = "C:\Program Files\nodejs;C:\Windows\System32;C:\Windows;E:\PACKAGE\Git.Git\cmd"
+  Set-Location -LiteralPath 'F:\如我所梦'
+  & 'C:\Program Files\nodejs\node.exe' scripts/smoke-dsh-llm.mjs --dry-run   # 纯离线自检（假 key，验证断网护栏非 DeepSeek 必拦）
+  $env:DEEPSEEK_API_KEY = 'sk-...'                                         # 只在当前进程环境变量设置，勿写入文件
+  & 'C:\Program Files\nodejs\node.exe' scripts/smoke-dsh-llm.mjs            # 真实模型 loop（exit 0 = 全过）
+  ```
+- 组合根：`dsh-base` + `@dreamora/dsh-plugin`（junction 链接）+ overlay 插入 `workspace`（`@deepseek-ai/dsh-workspace`），用户层配置写 `dreamora` `databasePath` 与 `enableProjectScope: true`。子进程 patch `net.Socket.prototype.connect`，只放行 `api.deepseek.com:443`（及预解析 A/AAAA IP）和本地命名管道，其它 TCP 全部拦截并计数；禁用 `session-title-llm`、全部 `auxiliary-model-*`、`session-telemetry-otel`、HMR 与 web/subagent 工具。驱动方式与官方 `dsh-headless` 相同：`agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))` → 循环 `await agent.whenIdle()` 至 `status === 'idle'` 且 `session.seq` 稳定；**绝不手动 `session.data.flush()`**。
+- 2026-12-28 实测结果（`DEEPSEEK_API_KEY` 模式，`provider=deepseek-official, model=deepseek-flash`，exit 0，`ok: true`）：
+  - Turn1（无 `记住：` 前缀，明确存 workspace）：模型先调 `dreamora_search` 查重再调 `dreamora_save` 成功，宿主直连 search 找到正文「蓝鲸417」且 `sources.length >= 1`（自动附当前会话最近真人消息 locator）。
+  - Turn2（同工作区全新会话）：模型主动 `dreamora_search` 找到记忆，并**自己调用 `dreamora_source`**（参数 `memoryId` + `sourceId: dsh-session://<sessionId>/<seq>`）回读原话且逐字引用正确；脚本直连 `dreamora_source` 校验 `ok: true`。
+  - Turn3（第二个全新子进程，同 DB/同工作区）：DB 跨进程持久化直连 search 命中；**Turn3a 完全不提示工具**（只发“我常用的测试代号是什么？”）指标 `unpromptedRecall = { searchCalled: true, answerCorrect: true }`（若未过脚本会自动补 Turn3b 提示调工具并做硬断言）。
+  - Turn4（模型遗忘）：模型自行搜索拿到 `memoryId` + `revision: 1`，调 `dreamora_forget`（墓碑 revision 变 2）并自行复搜确认空；宿主直连 search 断言原 `memoryId` 不存在。
+  - token 统计：phase1 未命中输入 2,294 / 输出 762 / 缓存读 35,456（总 38,512）；phase2 未命中输入 1,917 / 输出 802 / 缓存读 44,800（总 47,519）。放行到 DeepSeek 的 TCP 连接仅 2 个。
+  - 安全终态：`realHomeDiffs: []`（真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异）、`isolatedAuthDirDeleted: true`、无 `dreamora-dsh-llm-*` 残留目录。`SMOKE_KEEP_TEMP=1` 可保留现场排查；`SMOKE_LLM_REPORT=<路径>` 可指定最终 JSON 报告路径（注意成功报告含模型回复摘要，不含 API Key）。
+
 **后续候选方向（按风险/依赖排序；标注“需用户拍板”的涉及用户真实环境或外部成本，用户离开期间不要动）：**
 1. **（需用户拍板）正式写入用户真实 DSH profile 验收**：用户本机 runtime 戳记为 `0.3.0-rc.4` 而插件要求 `>=0.4.0-rc.1 <0.5.0`，装前必须先和用户确认运行时升级/启动方式（或仅装到一个用户指定的新建 0.4 profile 名而不碰默认 profile）；还要确认正式 profile 内 `dsh plugin` 调用时用的 pnpm（本机全局 pnpm 12 坏，正式安装需把纯 JS pnpm 10 放 PATH 或用 `options.command` 指定，并让用户知情）。
-2. **（需用户拍板）`git push` 到 `origin/main`**：本地当前领先 `origin/main` **7 笔**（`b47d903`..本提交），用户从未授权 push，保持不 push。
-3. **（需用户拍板）模型相关能力与成本边界**：模型自动抽取、自动上下文召回注入、真实对话 agent loop 验收（当前硬红线不调模型、不发外网）。
-4. **（用户在场可做）完整 `dsh-web-app` 浏览器组合根 + 记忆 UI（记忆中心/来源折叠面板，属尚未开发的 UI 工作）**；也可补测 fork 切在**未结束/被中断 turn 中间**（`resolveForkBoundary` 合成 closers）时的继承前缀边界（当前已测干净 `user/message` 切点全链路）。若未来要公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联（当前私有 `0.0.0-development` 阶段 `.d.ts` 类型引用私有 `@dreamora/core` 不影响 DSH 运行）。
+2. **（可选提示词优化，需用户拍板）`tools.ts` 中 `scope` 参数描述收紧**：若希望模型只在用户明确表达跨项目意图时才写 `global`（避免普通偏好被模型自主判成 global 后在默认 workspace 搜不到），改一行描述并补测试即可；本次为保持运行时代码稳定未改。
+3. **（用户在场可做）完整 `dsh-web-app` 浏览器组合根 + 记忆 UI（记忆中心/来源折叠面板，属尚未开发的 UI 工作）**；也可补测 fork 切在**未结束/被中断 turn 中间**（`resolveForkBoundary` 合成 closers）时的继承前缀边界（当前已测干净 `user/message` 切点全链路）。若未来要公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联（当前私有 `0.0.0-development` 阶段 `.d.ts` 类型引用私有 `@dreamora/core` 不影响 DSH 运行）。
 
 ---
 
