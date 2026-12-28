@@ -4,7 +4,7 @@
 
 **状态：适配契约已在合成宿主测试中验证；未安装到任何真实 DSH profile，未达到可安装的 alpha.1。**
 
-`packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、`inject = ['tools', 'workspaceRegistry', 'sessionQuery']`、`Config` 与 `apply`。
+`packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
 **验证边界（重要）**：本轮只在临时目录的合成会话/工作区替身与真实 Cordis / `ToolsService` 管线上运行测试。未执行 `dsh plugin add` 或 profile 安装，未加载到真实 DSH，未读写 `~/.dsh`，未读取真实会话文件，未调用任何模型，也未做插件重启/卸载真机验收。本机 `~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 仍戳记 `0.3.0-rc.4`，而全局 npm CLI 是 `0.4.0-rc.1`；适配层当前只按 `0.4.0-rc.1` 接口编写，真机测试前必须先确认实际加载的宿主版本。
 
@@ -85,16 +85,16 @@
 
 - 根目录 `pnpm run typecheck` 通过（Core 源码与测试 `.mjs` `checkJs`、适配器源码与测试 `.mjs` `checkJs` 全部零错误；第三方 `.d.ts` 内部检查通过插件 tsconfig 的 `skipLibCheck: true` 跳过，以规避 `dsh-llm@0.4.0-rc.1` 自带的 `MessageSourceMap` 重复导出声明）。
 - Core 原有 35 项测试：**34 通过、0 失败、1 跳过**（POSIX 文件权限用例在 Windows 预期跳过）。
-- 适配器新增 13 项测试：**13 通过、0 失败、0 跳过**：
+- 适配器新增 14 项测试：**14 通过、0 失败、0 跳过**：
   - `security-locator.test.mjs`（6 项）：秘密过滤（含全角/半角分隔符与误报规避）、Core 长度/标签边界、locator 严格解析、真人消息过滤、确定性 UUID 与配置校验。
   - `scope-bindings.test.mjs`（2 项）：workspace 只认 `resolveBySession` 归属、删除重建不复用、global 显式且要求主会话归属；project UUID 绑定、越界拒绝、跨工作区隔离、Core store 层隔离、损坏绑定文件只隔离 project。
   - `source-revocation.test.mjs`（4 项）：基线可读与未关联不调 `readEvent`；来源工作区删除/global 跨工作区拒绝/会话迁移/会话删除/调用方工作区删除全部 fail-closed 且不泄露 `secret-host-path`；子智能体、fork 继承前缀、`form` 注入等全部拒绝；`readEvent` 异步等待期间撤权的 TOCTOU 复核拦截。
-  - `host-integration.test.mjs`（2 项）：在**真实 `new Context()` + 真实 `ToolsService` + 真实 `@deepseek-ai/dsh-tool-registry-native` 根 + 真实 `createScope` 与 `ctx.tools.execute` 管线 + 真实磁盘临时 SQLite** 上验证：5 个工具对主会话可见、对 `origin` 非空子会话通过真实 `restrict` 不可见且 `execute` 被拒、非 Dreamora 插件工具完全不受影响；规则前缀采集与幂等/忽略规则、跨会话同工作区共享、跨工作区不可见、来源原文读取与来源会话删除后 `SOURCE_REVOKED`、project 工具全链路增查改删与乐观锁冲突、秘密拒绝、调用方工作区解绑后全部 `SCOPE_UNAVAILABLE`。
+  - `host-integration.test.mjs`（3 项）：前两项在**真实 `new Context()` + 真实 `ToolsService` + 真实 `@deepseek-ai/dsh-tool-registry-native` 根 + 真实 `createScope` 与 `ctx.tools.execute` 管线 + 真实磁盘临时 SQLite** 上验证：5 个工具对主会话可见、对 `origin` 非空子会话通过真实 `restrict` 不可见且 `execute` 被拒、非 Dreamora 插件工具完全不受影响；规则前缀采集与幂等/忽略规则、跨会话同工作区共享、跨工作区不可见、来源原文读取与来源会话删除后 `SOURCE_REVOKED`、project 工具全链路增查改删与乐观锁冲突、秘密拒绝、调用方工作区解绑后全部 `SCOPE_UNAVAILABLE`；第三项验证在不挂载 `workspaceRegistry` / `sessionQuery` 时插件仍正常激活、scope 操作 fail-closed 返回 `SCOPE_UNAVAILABLE`、规则采集安全跳过，之后依次热挂载两服务，检索/写入和来源读取分别即时恢复且不回补缺席期间的消息。
 
 ### 尚未验证（不得当作已交付产品能力）
 
 - 未在真实 DSH `profile` 中安装、加载或执行 `dsh plugin add`；`cordis.patch.yml` 未经过真实 profile 安装器验证。
-- 未核对真实 `0.4.0-rc.1` 宿主中 `agent.ctx` 的 `inject`、`agent/created` 载荷类型（`{ agent }`）以及 `workspaceRegistry`/`sessionQuery` 在真实 profile 插件树中的实际可用性（本轮按 `0.4.0-rc.1` `.d.ts` 和 Cordis 真实运行时行为编写并通过替身挂载，但真实 profile 组合根不同）。
+- 已在 `0.4.0-rc.1` 源码层核对 `agent/created`（serial 模式，载荷 `{ agent, source, signal? }`）、`agent/disposed`（载荷 `{ agent }`）、`session/event`（官方 `dsh-api-session-controller` 同样用 `{ global: true }` 订阅）与 `sessionQuery.readEvent` 返回结构（`session` 字段即 Session header，含 `id`/`origin`，另有 `inheritedEventCount`、`target`）。尚未在真实 profile 组合根进程里实测。
 - 未解决运行时版本分叉：`~/.dsh` runtime 戳记 `0.3.0-rc.4` vs 全局 CLI `0.4.0-rc.1`；`0.3.0-rc.4` 的 `workspaceRegistry` 接口与 `0.4` 的 `resolveBySession` 不同，**插件在 `0.3.0-rc.4` 上会注入或调用失败**（`engines.dsh` 已声明 `<0.5.0` 且 `>=0.4.0-rc.1`）。
 - 未做真实模型调用、自动抽取、自动上下文召回注入、UI（记忆中心/来源折叠面板）、JSON 导入导出工具化、跨设备同步或卸载保留数据的真机验收。
 - SQLite 与绑定 JSON 均未加密；scope 与来源撤权是逻辑授权检查，不替代操作系统文件 ACL。

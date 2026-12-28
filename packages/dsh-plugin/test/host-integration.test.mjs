@@ -88,8 +88,9 @@ async function waitFor(cond, label) {
  * Creates a full synthetic host with real Cordis Context, ToolsService, native root registry and Dreamora plugin.
  * @param {import('node:test').TestContext} t
  * @param {Record<string, unknown>} [pluginConfig]
+ * @param {{ withoutWorkspaceRegistry?: boolean, withoutSessionQuery?: boolean }} [hostOpts]
  */
-async function createHost(t, pluginConfig = {}) {
+async function createHost(t, pluginConfig = {}, hostOpts = {}) {
   const rootDir = mkdtempSync(join(tmpdir(), "dreamora-host-"));
   const ws1Dir = join(rootDir, "ws1");
   const ws2Dir = join(rootDir, "ws2");
@@ -145,8 +146,8 @@ async function createHost(t, pluginConfig = {}) {
     section: () => () => {},
     getSectionOrder: () => 0,
   });
-  rootCtx.provide("workspaceRegistry", fakeWorkspaceRegistry);
-  rootCtx.provide("sessionQuery", fakeSessionQuery);
+  if (hostOpts.withoutWorkspaceRegistry !== true) rootCtx.provide("workspaceRegistry", fakeWorkspaceRegistry);
+  if (hostOpts.withoutSessionQuery !== true) rootCtx.provide("sessionQuery", fakeSessionQuery);
 
   rootCtx.plugin(ToolsService);
   rootCtx.plugin({ name: nativeToolRegistry.name, inject: nativeToolRegistry.inject, apply: nativeToolRegistry.apply });
@@ -249,6 +250,8 @@ async function createHost(t, pluginConfig = {}) {
     otherRegistrationsSeen,
     addAgent,
     emitUserMessage,
+    provideWorkspaceRegistry: () => rootCtx.provide("workspaceRegistry", fakeWorkspaceRegistry),
+    provideSessionQuery: () => rootCtx.provide("sessionQuery", fakeSessionQuery),
   };
 }
 
@@ -483,4 +486,61 @@ test("host integration: rule capture, workspace isolation, project scope, source
   // Also non-workspace capture (fork/subagent) produced nothing extra
   const allCheck = h.emitUserMessage(h.addAgent("ws2-new", "ws-2"), "随便聊聊");
   assert.ok(allCheck.locator.startsWith("dsh-session://"));
+});
+
+test("host integration: missing optional services activate cleanly, fail closed, and hot-plug later", async (t) => {
+  // Simulates a profile without workspaceRegistry (e.g. bare dsh-base/headless) and without sessionQuery.
+  const h = await createHost(t, {}, { withoutWorkspaceRegistry: true, withoutSessionQuery: true });
+
+  assert.deepEqual(Array.from(dreamoraPlugin.inject), ["tools"], "hard inject must only require tools");
+
+  const main = h.addAgent("orphan-main", "ws-1");
+  const s1 = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_search", { query: "缓存" }));
+  assert.equal(s1.ok, false);
+  assert.equal(s1.code, "SCOPE_UNAVAILABLE");
+
+  const save1 = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_save", { body: "不应写入" }));
+  assert.equal(save1.ok, false);
+  assert.equal(save1.code, "SCOPE_UNAVAILABLE");
+
+  // Rule capture while workspaceRegistry absent must be a silent no-op (no throw, nothing stored).
+  h.emitUserMessage(main, "记住：离线无工作区前缀不应落库");
+
+  // Hot-plug workspaceRegistry after plugin startup: dynamic ctx.get picks it up immediately.
+  h.provideWorkspaceRegistry();
+  // Re-resolve session -> now workspace works even though sessionQuery is still missing.
+  const save2 = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_save", { body: "工作区热挂载后的决定" }));
+  assert.equal(save2.ok, true, JSON.stringify(save2));
+  const found = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_search", { query: "热挂载" }));
+  assert.equal(found.ok, true);
+  assert.ok(Array.isArray(found.memories) && found.memories.length >= 1);
+  // Note: "离线无工作区前缀不应落库" was skipped during absence of workspaceRegistry (no backfill).
+  const skipped = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_search", { query: "离线无工作区" }));
+  assert.equal(skipped.ok, true);
+  assert.deepEqual(skipped.memories, []);
+
+  // Source lookup still refuses closed while sessionQuery is missing, without leaking error text.
+  const m0 = /** @type {Array<Record<string, unknown>>} */ (found.memories)[0];
+  assert.ok(m0 !== undefined, "expected at least one found memory");
+  const srcs = /** @type {Array<Record<string, unknown>>} */ (m0.sources);
+  const msgSrc = srcs.find((s) => s.kind === "message");
+  assert.ok(msgSrc !== undefined, "expected linked message source on saved memory");
+  const noQuerySrc = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_source", {
+    memoryId: m0.memoryId,
+    sourceId: msgSrc.id,
+  }));
+  assert.equal(noQuerySrc.ok, false);
+  assert.equal(noQuerySrc.code, "SOURCE_REVOKED");
+
+  // Hot-plug sessionQuery too: source lookup now succeeds via ctx.get dynamic resolution.
+  const linkedMsg = h.emitUserMessage(main, "用户原话：热挂载来源验证");
+  const saveLinked = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_save", { body: "带来源的热挂载记忆" }));
+  assert.equal(saveLinked.ok, true);
+  h.provideSessionQuery();
+  const srcOk = expectValueOk(await callTool(h.rootCtx, main.agent, "dreamora_source", {
+    memoryId: saveLinked.memoryId,
+    sourceId: linkedMsg.locator,
+  }));
+  assert.equal(srcOk.ok, true, JSON.stringify(srcOk));
+  assert.equal(srcOk.text, "用户原话：热挂载来源验证");
 });

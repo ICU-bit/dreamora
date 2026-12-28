@@ -20,7 +20,10 @@ import { TOOL_NAMES, createDreamoraTools } from './tools.js'
 import type { SessionQueryLike, WorkspaceRegistryLike } from './types.js'
 
 export const name = 'dreamora'
-export const inject = ['tools', 'workspaceRegistry', 'sessionQuery']
+// Only hard-require `tools`: official dsh-base mounts `tools` and `sessionQuery`, while `workspaceRegistry`
+// is mounted only by web/sdk bundles. Resolving the other two dynamically via ctx.get keeps the plugin active
+// on profiles without them (all scope operations fail closed with SCOPE_UNAVAILABLE / SOURCE_REVOKED instead).
+export const inject = ['tools']
 
 export interface PluginHandle {
   readonly store: MemoryStore
@@ -53,15 +56,23 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   try {
     const workspaces: WorkspaceRegistryLike = {
       resolveBySession: (sessionId) => {
-        const ws = ctx.workspaceRegistry.resolveBySession(SessionId(sessionId))
+        const registry = ctx.get('workspaceRegistry')
+        if (registry === undefined) return undefined
+        const ws = registry.resolveBySession(SessionId(sessionId))
         return ws === undefined ? undefined : { id: String(ws.id), defaultEnvironmentId: String(ws.defaultEnvironmentId) }
       },
-      mainDirectory: (envId) => ctx.workspaceRegistry.environments.mainDirectory(envId as EnvironmentId),
+      mainDirectory: (envId) => {
+        const registry = ctx.get('workspaceRegistry')
+        if (registry === undefined) throw new Error('workspaceRegistry is not mounted in this profile')
+        return registry.environments.mainDirectory(envId as EnvironmentId)
+      },
     }
 
     const sessionQuery: SessionQueryLike = {
       readEvent: async ({ sessionId, seq }) => {
-        const w = await ctx.sessionQuery.readEvent({
+        const query = ctx.get('sessionQuery')
+        if (query === undefined) throw new Error('sessionQuery is not mounted in this profile')
+        const w = await query.readEvent({
           sessionId: SessionId(sessionId),
           seq: SessionSeq(seq),
           before: 0,
