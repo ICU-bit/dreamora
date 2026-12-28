@@ -58,6 +58,11 @@ test("security: secret filter catches credentials without echoing them and avoid
     "AKIA" + "1234567890ABCDEF",
     "password = hunter2secret",
     "密码：myS3cretPass",
+    "api_key = sk-abcdef1234567890",
+    "apikey: 'abcd1234efgh5678'",
+    "access_token=tok_live_9f8e7d6c5b4a",
+    "secret-key: 0123456789abcdef",
+    "API-KEY：ABCDEFGH12345678",
   ];
   for (const text of cases) {
     const reason = findSensitiveReason(text);
@@ -69,6 +74,9 @@ test("security: secret filter catches credentials without echoing them and avoid
     "记住：项目的构建工具是 pnpm",
     "数据库迁移默认在周五窗口执行，先备份再切换。",
     "password 字段需要从环境变量读取，不要硬编码",
+    "api_key 字段名请统一改为 camelCase 命名",
+    "access_token = 1234",
+    "token 数量控制在 4096 以内",
   ];
   for (const text of benign) {
     assert.equal(findSensitiveReason(text), undefined, `unexpected false positive on ${text}`);

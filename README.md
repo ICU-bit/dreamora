@@ -14,7 +14,7 @@ AI conversations end. Project decisions, working preferences, and lessons learne
 
 Dreamora is a planned native DSH plugin with a separate memory core. It aims to give agents relevant context across sessions while respecting project boundaries, keeping corrections authoritative, and giving users control over what leaves their computer.
 
-**Design is approved and initial core implementation has started; Dreamora is not released or a complete installable product.** The current work is limited to a DSH-independent Node 26 SQLite core and local synthetic tests. The plugin, session integration, complete alpha.1, and any stable public API are not complete; the design links still describe proposed behavior and acceptance goals.
+**Design is approved and initial core implementation has started; Dreamora is not released or a complete installable product.** The repository now contains a Node 26 SQLite core and a private DSH adapter package (`packages/dsh-plugin`) that passes synthetic tests and real isolated DSH `0.4.0-rc.1` profile smoke (`pnpm run smoke:dsh`) without model calls. It has not been installed into a real user profile, and session-level model integration, complete alpha.1, and any stable public API are not complete; the design links still describe proposed behavior and acceptance goals.
 
 ## What v0.1.0 aims to deliver
 

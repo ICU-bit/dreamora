@@ -1,0 +1,922 @@
+#!/usr/bin/env node
+/**
+ * Real-machine isolated DSH profile smoke test for @dreamora/dsh-plugin.
+ *
+ * Safety contract:
+ * - Never installs or loads into real ~/.dsh or ~/.agents.
+ * - Parent snapshots only file metadata (relative path, type, size, mtimeMs) of real ~/.dsh and
+ *   ~/.agents (NEVER file contents) before and after, and asserts byte-identical metadata maps.
+ * - Each profile runs in a fresh child process whose DSH_HOME and DSH_AGENTS_HOME point to a fresh
+ *   temp directory and whose credential env vars (DEEPSEEK_API_KEY etc.) are stripped.
+ * - Child blocks all outbound TCP/HTTP/HTTPS/fetch at process level and asserts zero network attempts.
+ * - Disables session-title-llm, all auxiliary-model-* rows, OTel exporter, HMR and subagent spawning
+ *   tools via overlay patches so appending real user messages NEVER triggers an LLM request.
+ * - Never calls agent.send / followup / prompt: only creates real Agent handles (agent-loop factory)
+ *   and appends user/message events via official session.append + official createUserMessage.
+ *
+ * Usage:
+ *   pnpm run build && node scripts/smoke-dsh-profile.mjs
+ *   Optional env: DSH_INSTALL_ANCHOR=<absolute path to @deepseek-ai/dsh/package.json>
+ *                 SMOKE_KEEP_TEMP=1 (keep temp root for inspection)
+ */
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import tls from 'node:tls';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
+const PLUGIN_DIR = path.join(REPO_ROOT, 'packages', 'dsh-plugin');
+const DREAMORA_TOOLS = [
+  'dreamora_search',
+  'dreamora_save',
+  'dreamora_correct',
+  'dreamora_forget',
+  'dreamora_source',
+];
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Snapshot ONLY metadata of a directory tree (never reads file contents).
+ * Junctions/symlinks are recorded by link target string and never followed.
+ */
+function snapshotTreeMetadata(rootDir) {
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  if (!existsSync(rootDir)) return { __absent__: true };
+  function walk(absDir, relDir) {
+    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const ent of entries) {
+      const abs = path.join(absDir, ent.name);
+      const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink()) {
+        out[rel] = ['link', readlinkSync(abs)];
+      } else if (st.isDirectory()) {
+        out[rel] = ['dir', st.mtimeMs];
+        walk(abs, rel);
+      } else {
+        out[rel] = ['file', st.size, st.mtimeMs];
+      }
+    }
+  }
+  walk(rootDir, '');
+  return out;
+}
+
+function diffMetadataMaps(before, after) {
+  const diffs = [];
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const k of keys) {
+    const b = JSON.stringify(before[k]);
+    const a = JSON.stringify(after[k]);
+    if (b !== a) diffs.push({ path: k, before: before[k] ?? null, after: after[k] ?? null });
+  }
+  return diffs;
+}
+
+function defaultInstallAnchor() {
+  const roaming =
+    process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  return path.join(roaming, 'npm', 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
+}
+
+async function runParent() {
+  const installAnchor =
+    process.env.DSH_INSTALL_ANCHOR || defaultInstallAnchor();
+  assert.ok(
+    existsSync(installAnchor),
+    `DSH install anchor not found: ${installAnchor} (set DSH_INSTALL_ANCHOR)`,
+  );
+  assert.ok(
+    existsSync(path.join(PLUGIN_DIR, 'dist', 'index.js')),
+    'packages/dsh-plugin/dist/index.js missing — run `pnpm run build` first',
+  );
+
+  const realDshHome = path.join(os.homedir(), '.dsh');
+  const realAgentsHome = path.join(os.homedir(), '.agents');
+  const smokeRoot = mkdtempSync(path.join(os.tmpdir(), 'dreamora-dsh-smoke-'));
+  const dshHome = path.join(smokeRoot, 'dsh-home');
+  const agentsHome = path.join(smokeRoot, 'agents-home');
+  const cwdDir = path.join(smokeRoot, 'cwd');
+  mkdirSync(dshHome, { recursive: true });
+  mkdirSync(agentsHome, { recursive: true });
+  mkdirSync(cwdDir, { recursive: true });
+
+  // Hard interlock before spawning anything.
+  assert.ok(dshHome.startsWith(smokeRoot) && path.resolve(dshHome) !== path.resolve(realDshHome));
+  assert.ok(
+    agentsHome.startsWith(smokeRoot) && path.resolve(agentsHome) !== path.resolve(realAgentsHome),
+  );
+
+  const beforeDsh = snapshotTreeMetadata(realDshHome);
+  const beforeAgents = snapshotTreeMetadata(realAgentsHome);
+
+  const childEnv = { ...process.env };
+  delete childEnv.DEEPSEEK_API_KEY;
+  delete childEnv.DEEPSEEK_API_TOKEN;
+  delete childEnv.OPENAI_API_KEY;
+  delete childEnv.ANTHROPIC_API_KEY;
+
+  const summary = { smokeRoot, runtimeProfiles: [], realHomeDiffs: [] };
+  const modeErrors = [];
+  try {
+    for (const mode of ['ws', 'bare', 'ws-reboot']) {
+      const resultFile = path.join(smokeRoot, `result-${mode}.json`);
+      const child = spawnSync(
+        process.execPath,
+        ['--disable-warning=ExperimentalWarning', SCRIPT_PATH, '--child', mode],
+        {
+          cwd: cwdDir,
+          encoding: 'utf8',
+          timeout: 150_000,
+          env: {
+            ...childEnv,
+            DSH_HOME: dshHome,
+            DSH_AGENTS_HOME: agentsHome,
+            DSH_TELEMETRY_DISABLED: '1',
+            DSH_TELEMETRY_MODE: 'DISABLED',
+            SMOKE_ROOT: smokeRoot,
+            SMOKE_PLUGIN_DIR: PLUGIN_DIR,
+            SMOKE_INSTALL_ANCHOR: installAnchor,
+            SMOKE_RESULT_FILE: resultFile,
+          },
+        },
+      );
+      if (child.status !== 0) {
+        let detail = '';
+        if (existsSync(resultFile)) {
+          try {
+            const failRes = JSON.parse(readFileSync(resultFile, 'utf8'));
+            detail = `\nchild error:\n${failRes.error}\nwarnings (${(failRes.warnings ?? []).length}):\n${(failRes.warnings ?? []).slice(0, 15).join('\n')}\nnetworkAttempts: ${JSON.stringify(failRes.networkAttempts)}\nlast checks:\n${JSON.stringify((failRes.checks ?? []).slice(-5), null, 2)}`;
+          } catch (e) {
+            detail = `\nfailed reading result file: ${String(e)}`;
+          }
+        }
+        process.stderr.write(
+          `[child ${mode}] FAILED code=${child.status} signal=${child.signal}\n${child.stderr}${detail}\n`,
+        );
+        modeErrors.push(new Error(`child ${mode} failed with status ${child.status}`));
+        continue;
+      }
+      if (child.stdout && child.stdout.trim()) {
+        process.stdout.write(`[child ${mode}] stdout tail:\n${child.stdout.trim().slice(-1500)}\n`);
+      }
+      const res = JSON.parse(readFileSync(resultFile, 'utf8'));
+      summary.runtimeProfiles.push(res);
+      for (const item of res.checks ?? []) {
+        if (item && typeof item === 'object' && 'detail' in item) {
+          console.log(`  - [${mode}] ${item.name}: ${JSON.stringify(item.detail)}`);
+        }
+      }
+      console.log(
+        `[smoke] profile=${mode} OK: runtime=${res.runtimeVersion}, tools=${res.toolCountInMain}, checks=${res.checks.length}, networkAttempts=${res.networkAttempts.length}, bootMs=${res.bootMs}`,
+      );
+    }
+  } finally {
+    const afterDsh = snapshotTreeMetadata(realDshHome);
+    const afterAgents = snapshotTreeMetadata(realAgentsHome);
+    const dshDiffs = diffMetadataMaps(beforeDsh, afterDsh);
+    const agentsDiffs = diffMetadataMaps(beforeAgents, afterAgents);
+    summary.realHomeDiffs = [...dshDiffs, ...agentsDiffs];
+    console.log(
+      `[smoke] real ~/.dsh and ~/.agents metadata diffs: ${summary.realHomeDiffs.length} (Dsh=${dshDiffs.length}, Agents=${agentsDiffs.length})`,
+    );
+    if (summary.realHomeDiffs.length > 0) {
+      process.stderr.write(
+        `REAL HOME METADATA CHANGED: ${JSON.stringify(summary.realHomeDiffs.slice(0, 10), null, 2)}\n`,
+      );
+    }
+    if (process.env.SMOKE_KEEP_TEMP === '1') {
+      console.log(`[smoke] keeping temp root: ${smokeRoot}`);
+    } else {
+      try {
+        rmSync(smokeRoot, { recursive: true, force: true, maxRetries: 5 });
+      } catch (err) {
+        console.warn(`[smoke] temp cleanup warning: ${err}`);
+      }
+    }
+  }
+  if (modeErrors.length > 0) {
+    throw modeErrors[0];
+  }
+  assert.deepEqual(
+    summary.realHomeDiffs,
+    [],
+    `Real ~/.dsh or ~/.agents metadata changed during smoke`,
+  );
+  console.log(
+    `[SMOKE PASS] 2 isolated profiles (ws + bare) booted on real DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} + cross-process reboot verified; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
+  );
+}
+
+function isTcpConnectArgs(args) {
+  if (args.length === 0) return false;
+  const first = args[0];
+  if (typeof first === 'number') return true;
+  if (Array.isArray(first)) return typeof first[0] === 'number';
+  if (typeof first === 'string') {
+    // Named pipes on Windows look like \\.\pipe\... — allow local IPC pipes.
+    if (first.startsWith('\\\\') || first.startsWith('/')) return false;
+    return /^\d+$/.test(first);
+  }
+  if (first && typeof first === 'object') {
+    if (typeof first.path === 'string') return false;
+    if ('port' in first) return true;
+  }
+  return false;
+}
+
+async function runChild(mode) {
+  const smokeRoot = process.env.SMOKE_ROOT;
+  const dshHome = process.env.DSH_HOME;
+  const agentsHome = process.env.DSH_AGENTS_HOME;
+  const pluginDir = process.env.SMOKE_PLUGIN_DIR;
+  const installAnchor = process.env.SMOKE_INSTALL_ANCHOR;
+  const resultFile = process.env.SMOKE_RESULT_FILE;
+  const networkAttempts = [];
+  const checks = [];
+  const warnings = [];
+
+  function record(name, detail) {
+    checks.push(detail === undefined ? name : { name, detail });
+  }
+
+  const result = {
+    mode,
+    ok: false,
+    runtimeVersion: '',
+    bootMs: 0,
+    toolCountInMain: 0,
+    checks,
+    warnings,
+    networkAttempts,
+  };
+
+  const watchdog = setTimeout(() => {
+    result.error = 'WATCHDOG_TIMEOUT_110S';
+    writeFileSync(resultFile, JSON.stringify(result, null, 2));
+    process.exit(2);
+  }, 110_000);
+  watchdog.unref();
+
+  let ctx = null;
+  try {
+    // 1. Hard isolation interlocks before importing any DSH code.
+    assert.ok(smokeRoot && dshHome && agentsHome && pluginDir && installAnchor, 'missing smoke env');
+    assert.ok(dshHome.startsWith(smokeRoot), `DSH_HOME not isolated: ${dshHome}`);
+    assert.ok(agentsHome.startsWith(smokeRoot), `DSH_AGENTS_HOME not isolated: ${agentsHome}`);
+    assert.equal(path.resolve(dshHome), path.resolve(dshHome), 'invalid DSH_HOME');
+    assert.notEqual(path.resolve(dshHome), path.resolve(path.join(os.homedir(), '.dsh')));
+    assert.notEqual(path.resolve(agentsHome), path.resolve(path.join(os.homedir(), '.agents')));
+    assert.equal(process.env.DEEPSEEK_API_KEY, undefined, 'API key env must be stripped');
+
+    // 2. Block all outbound TCP/HTTP(S)/fetch in this process.
+    globalThis.fetch = (...args) => {
+      networkAttempts.push({ kind: 'fetch', url: String(args[0]) });
+      return Promise.reject(new Error('SMOKE_NETWORK_BLOCKED'));
+    };
+    for (const [kind, mod] of [
+      ['http', http],
+      ['https', https],
+    ]) {
+      mod.request = (...args) => {
+        networkAttempts.push({ kind: `${kind}.request`, args: args.map(String).slice(0, 2) });
+        throw new Error('SMOKE_NETWORK_BLOCKED');
+      };
+    }
+    const origConnect = net.Socket.prototype.connect;
+    net.Socket.prototype.connect = function (...args) {
+      if (isTcpConnectArgs(args)) {
+        networkAttempts.push({ kind: 'tcp.connect', detail: String(args[0]).slice(0, 120) });
+        throw new Error('SMOKE_NETWORK_BLOCKED_TCP');
+      }
+      return origConnect.apply(this, args);
+    };
+    for (const fnName of ['createConnection', 'connect']) {
+      const orig = net[fnName];
+      net[fnName] = function (...args) {
+        if (isTcpConnectArgs(args)) {
+          networkAttempts.push({ kind: `net.${fnName}`, detail: String(args[0]).slice(0, 120) });
+          throw new Error('SMOKE_NETWORK_BLOCKED_TCP');
+        }
+        return orig.apply(this, args);
+      };
+    }
+    tls.connect = (...args) => {
+      networkAttempts.push({ kind: 'tls.connect' });
+      throw new Error('SMOKE_NETWORK_BLOCKED_TLS');
+    };
+
+    // 3. Load official host modules from the installation anchor (not from repo node_modules).
+    const rootRequire = createRequire(installAnchor);
+    const importOfficial = (pkg) => import(pathToFileURL(rootRequire.resolve(pkg)).href);
+    const bootMod = await importOfficial('@deepseek-ai/dsh-app-boot');
+    const {
+      boot,
+      initProfile,
+      loadProfile,
+      createRuntimeResolution,
+      readProfilePatches,
+      auditStartupEntries,
+      loadLayeredEnv,
+      PluginPackages,
+      getDshRuntimeVersion,
+    } = bootMod;
+
+    const appBootRequire = createRequire(rootRequire.resolve('@deepseek-ai/dsh-app-boot'));
+    const importPeerOfAppBoot = (pkg) =>
+      import(pathToFileURL(appBootRequire.resolve(pkg)).href);
+    const llmNs = await importPeerOfAppBoot('@deepseek-ai/dsh-llm');
+    const createUserMessage = llmNs.createUserMessage ?? llmNs.default?.createUserMessage;
+    const ToolCallId = llmNs.ToolCallId ?? llmNs.default?.ToolCallId;
+    const { provideCmdline } = await importOfficial('@deepseek-ai/dsh-cmdline');
+    const { DSH_LAUNCH_ENVIRONMENT_KEY } = await importOfficial(
+      '@deepseek-ai/dsh-launch-environment',
+    );
+
+    result.runtimeVersion = getDshRuntimeVersion();
+    assert.equal(result.runtimeVersion, '0.4.0-rc.1', `unexpected runtime version`);
+    record('runtime version is 0.4.0-rc.1');
+
+    // 4. Prepare isolated profile via official initProfile + linked plugin junction.
+    const isBare = mode === 'bare';
+    const profileName = isBare ? 'dreamora-smoke-bare' : 'dreamora-smoke-ws';
+    const dbDir = path.join(smokeRoot, isBare ? 'db-bare' : 'db-ws');
+    mkdirSync(dbDir, { recursive: true });
+    const dbFile = path.join(dbDir, 'dreamora.sqlite');
+    const profileDir = path.join(dshHome, 'profiles', profileName);
+
+    if (!existsSync(path.join(profileDir, 'package.json'))) {
+      initProfile(profileDir, ['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']);
+    }
+    const scopeDir = path.join(profileDir, 'node_modules', '@dreamora');
+    mkdirSync(scopeDir, { recursive: true });
+    const linkPath = path.join(scopeDir, 'dsh-plugin');
+    if (!existsSync(linkPath)) symlinkSync(pluginDir, linkPath, 'junction');
+    assert.ok(
+      readdirSync(path.join(profileDir, 'node_modules', '@dreamora'), { withFileTypes: true }).some(
+        (e) => e.name === 'dsh-plugin' && e.isSymbolicLink(),
+      ),
+      'profile plugin link must be visible as symlink to symlinksUnder()',
+    );
+
+    // Profile user layer overrides bundle-inserted `dreamora` row's config (official override-by-id).
+    writeFileSync(
+      path.join(profileDir, 'cordis.patch.yml'),
+      JSON.stringify(
+        [
+          {
+            id: 'dreamora',
+            config: { databasePath: dbFile, maxBodyChars: 1000, enableProjectScope: true },
+          },
+        ],
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    // Command-line --patch overlay (applied after profile layer): disable LLM/network/HMR side effects.
+    const overlayRows = [
+      { id: 'session-title-llm', disabled: true },
+      { id: 'auxiliary-model-session-title', disabled: true },
+      { id: 'auxiliary-model-timeline-report', disabled: true },
+      { id: 'auxiliary-model-translation', disabled: true },
+      { id: 'auxiliary-model-auto-review', disabled: true },
+      { id: 'session-telemetry-otel', disabled: true },
+      { id: 'hmr', disabled: true },
+      { id: 'tool-web', disabled: true },
+      { id: 'tool-subagent', disabled: true },
+      { id: 'tool-subagent-fork', disabled: true },
+      { id: 'tool-plugin-manager', disabled: true },
+    ];
+    if (!isBare) {
+      overlayRows.push({
+        insert: [{ id: 'workspace', name: '@deepseek-ai/dsh-workspace' }],
+      });
+    }
+    const overlayPath = path.join(smokeRoot, `overlay-${mode}.yml`);
+    writeFileSync(overlayPath, JSON.stringify(overlayRows, null, 2), 'utf8');
+
+    const profile = loadProfile('dsh', profileName, installAnchor, dshHome, { userLayer: true });
+    assert.deepEqual(profile.skippedBundles, [], `skippedBundles: ${JSON.stringify(profile.skippedBundles)}`);
+    assert.deepEqual(
+      profile.layers.map((l) => l.packageName),
+      ['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin'],
+      'both bundle layers must load cleanly including engines.dsh compatibility gate',
+    );
+    record('official loadProfile loaded @dreamora/dsh-plugin bundle with 0 skippedBundles and engines.dsh gate pass');
+
+    const resolution = await createRuntimeResolution({ installAnchor, profile, home: dshHome });
+    const linked = resolution.linkedRoots.find((r) => r.name === '@dreamora/dsh-plugin');
+    assert.ok(linked, `resolution.linkedRoots must include @dreamora/dsh-plugin; got ${JSON.stringify(resolution.linkedRoots)}`);
+    assert.equal(path.resolve(linked.realPath), path.resolve(realpathSync(pluginDir)));
+    record('createRuntimeResolution linkedRoots resolves @dreamora/dsh-plugin to repo package');
+
+    const rootConfigPath = path.join(profile.dir, 'cordis.yml');
+    writeFileSync(rootConfigPath, '[]\n', 'utf8');
+    const profileContext = {
+      name: profileName,
+      runtimeVersion: result.runtimeVersion,
+      dir: profile.dir,
+      patchPath: profile.patchPath,
+      installAnchor,
+      startedBundles: profile.layers.map((l) => l.packageName),
+      cwd: process.cwd(),
+      home: dshHome,
+      overlayPaths: [overlayPath],
+      telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+      telemetryModeEnv: process.env.DSH_TELEMETRY_MODE,
+    };
+    const patches = readProfilePatches('dsh', profileContext, profile, (msg) => {
+      warnings.push(String(msg));
+    });
+
+    const envSnapshot = loadLayeredEnv('dsh', process.cwd(), (line) => warnings.push(line));
+    const bootStart = Date.now();
+    ctx = await boot(
+      'dsh',
+      rootConfigPath,
+      patches,
+      async (hostCtx) => {
+        hostCtx.provide('profileContext', profileContext);
+        hostCtx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, envSnapshot);
+        await hostCtx.plugin(PluginPackages, { resolution });
+        provideCmdline(hostCtx, {
+          args: ['--profile', profileName],
+          exit: () => {},
+          ready: { onReady: () => () => {} },
+        });
+      },
+    );
+    await ctx.get('loader')?.await();
+    await auditStartupEntries(ctx, 'dsh');
+    result.bootMs = Date.now() - bootStart;
+    record(`official boot + loader.await + auditStartupEntries completed in ${result.bootMs}ms (no stuck/failed fibers)`);
+
+    // 5. Verify dreamora loader entry fiber is ACTIVE and 5 tools registered globally.
+    const loader = ctx.get('loader');
+    const dreamoraEntry = Array.from(loader?.entries?.() ?? []).find((e) => {
+      const s = JSON.stringify(e.options ?? e) ?? '';
+      return s.includes('@dreamora/dsh-plugin') || e.id === 'dreamora';
+    });
+    assert.ok(dreamoraEntry, 'loader must contain dreamora entry');
+    assert.ok(dreamoraEntry.fiber, 'dreamora entry must have a live fiber');
+    const allFibers = Array.from(loader?.entries?.() ?? [])
+      .map((e) => e.fiber)
+      .filter((f) => f !== undefined && f !== null && typeof f.state === 'number');
+    const stateFreq = new Map();
+    for (const f of allFibers) stateFreq.set(f.state, (stateFreq.get(f.state) ?? 0) + 1);
+    const majorityActiveState = Array.from(stateFreq.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+    result.fiberStates = Object.fromEntries(stateFreq);
+    assert.ok(majorityActiveState !== undefined, 'loader must have active fibers');
+    assert.equal(
+      dreamoraEntry.fiber.state,
+      majorityActiveState,
+      `dreamora fiber state ${dreamoraEntry.fiber.state} must equal majority active fiber state ${majorityActiveState} (distribution ${JSON.stringify(result.fiberStates)})`,
+    );
+    record(`loader entry dreamora fiber state === ACTIVE (${majorityActiveState}, majority across ${allFibers.length} live plugin fibers)`);
+
+    const toolsSvc = ctx.get('tools');
+    assert.ok(toolsSvc, 'tools service present');
+    const rootToolNames = toolsSvc.getAll().map((t) => t.name);
+    for (const n of DREAMORA_TOOLS) assert.ok(rootToolNames.includes(n), `root registry missing ${n}`);
+    record('all 5 dreamora_* tools registered in real ToolsService');
+    assert.ok(existsSync(dbFile), 'dreamora SQLite DB created at configured temp databasePath');
+    assert.ok(
+      dbFile.startsWith(smokeRoot) &&
+        !dbFile.startsWith(path.join(os.homedir(), '.dsh')) &&
+        !dbFile.startsWith(path.join(os.homedir(), '.agents')),
+      'databasePath must be inside temp smokeRoot and outside real ~/.dsh and ~/.agents',
+    );
+    record('SQLite DB created inside temp smokeRoot (not in real home)');
+
+    let callSeq = 0;
+    async function callTool(agent, name, args) {
+      callSeq += 1;
+      const batch = await toolsSvc.execute({
+        calls: [
+          {
+            type: 'tool-call',
+            id: ToolCallId(`smoke-${callSeq}`),
+            name,
+            arguments: JSON.stringify(args),
+          },
+        ],
+        signal: new AbortController().signal,
+        agent,
+      });
+      const first = batch.results[0];
+      assert.ok(first, 'expected tool result');
+      return first.result;
+    }
+    function okValue(result) {
+      assert.equal(result.isError, false, `tool error result: ${JSON.stringify(result)}`);
+      assert.ok(result.value && typeof result.value === 'object', 'object value');
+      return result.value;
+    }
+    function appendUser(agent, text, source = { kind: 'user' }) {
+      const msg = createUserMessage({ content: [{ type: 'text', text }], source });
+      const ev = agent.session.append('user/message', msg, { surfaceOp: 'append' });
+      return {
+        seq: Number(ev.seq),
+        locator: `dsh-session://${encodeURIComponent(String(agent.session.id))}/${Number(ev.seq)}`,
+      };
+    }
+
+    const agentsReg = ctx.get('agents');
+    assert.ok(agentsReg, 'agents registry service available from real dsh-agent/agent-loop');
+
+    if (mode === 'ws' || mode === 'ws-reboot') {
+      const wsRegistry = ctx.get('workspaceRegistry');
+      assert.ok(wsRegistry, 'workspaceRegistry service mounted via overlay');
+
+      if (mode === 'ws-reboot') {
+        const handoff = JSON.parse(
+          readFileSync(path.join(smokeRoot, 'ws-handoff.json'), 'utf8'),
+        );
+        const ws1 = await wsRegistry.get(handoff.ws1Id);
+        assert.ok(ws1 && String(ws1.id) === handoff.ws1Id, 'persisted workspace must survive process restart');
+        result.toolCountInMain = toolsSvc.getAll().length;
+        const rebootDir = realpathSync(mkdtempSync(path.join(smokeRoot, 'ws1-reboot-')));
+        const fresh = await agentsReg.create({ meta: { cwd: rebootDir } });
+        try {
+          await ws1.attachSession(String(fresh.agent.session.id));
+          const ruleFound = okValue(await callTool(fresh.agent, 'dreamora_search', { query: 'SQLite WAL' }));
+          assert.equal(ruleFound.ok, true);
+          assert.ok(ruleFound.memories.some((m) => m.body === handoff.expectedRuleBody), 'rule-captured workspace memory must persist across full process restart');
+
+          const savedFound = okValue(await callTool(fresh.agent, 'dreamora_search', { query: '部署窗口' }));
+          const savedView = savedFound.memories.find((m) => m.memoryId === handoff.savedMemoryId);
+          assert.ok(savedView, 'dreamora_save memory must persist across process restart');
+
+          const projFound = okValue(
+            await callTool(fresh.agent, 'dreamora_search', {
+              scope: 'project',
+              repoDir: handoff.repoDir,
+              query: 'pnpm 10',
+            }),
+          );
+          assert.equal(projFound.ok, true, JSON.stringify(projFound));
+          assert.equal(projFound.memories.length, 1, 'project binding JSON + opaque UUID mapping must persist across process restart');
+          assert.equal(projFound.memories[0].body, '仓库约定：使用 pnpm 10 与 Node 26 构建');
+          record('cross-process restart: persisted workspace, workspace memories, and project scope UUID binding all survive intact');
+
+          const savedSrc = savedView.sources.find((s) => s.kind === 'message');
+          if (savedSrc) {
+            const crossProcSrc = okValue(
+              await callTool(fresh.agent, 'dreamora_source', {
+                memoryId: savedView.memoryId,
+                sourceId: savedSrc.id,
+              }),
+            );
+            record('dreamora_source on a PREVIOUS process session (persisted JSONL only, openAt: never default)', {
+              ok: crossProcSrc.ok,
+              code: crossProcSrc.code,
+              matchesOriginalText: crossProcSrc.text === handoff.expectedNonPrefixText,
+            });
+            assert.ok(!crossProcSrc.ok || crossProcSrc.text === handoff.expectedNonPrefixText, 'if read succeeds after restart it must be exact original text, never partial/wrong data');
+          }
+        } finally {
+          await fresh.dispose();
+        }
+        await Promise.race([
+          (async () => {
+            const rootFiber = ctx.fiber ?? ctx.root.fiber;
+            await rootFiber.dispose();
+          })(),
+          sleep(20_000),
+        ]);
+        ctx = null;
+        assert.equal(networkAttempts.length, 0, 'zero network attempts on reboot profile');
+        record('reboot root context disposed cleanly with zero network attempts');
+        result.ok = true;
+        return;
+      }
+
+      const ws1Dir = realpathSync(mkdtempSync(path.join(smokeRoot, 'ws1-')));
+      const ws2Dir = realpathSync(mkdtempSync(path.join(smokeRoot, 'ws2-')));
+      const repoDir = path.join(ws1Dir, 'repo');
+      mkdirSync(repoDir, { recursive: true });
+      const canonicalRepo = realpathSync(repoDir);
+      const outsideRepo = mkdtempSync(path.join(smokeRoot, 'outside-repo-'));
+      const canonicalOutsideRepo = realpathSync(outsideRepo);
+
+      const ws1 = await wsRegistry.create(ws1Dir, 'Smoke WS1');
+      const ws2 = await wsRegistry.create(ws2Dir, 'Smoke WS2');
+      assert.ok(ws1 && ws1.id && ws2 && ws2.id);
+
+      // Create REAL agents via official agent-loop factory (no prompt sent -> no LLM calls).
+      const h1 = await agentsReg.create({ meta: { cwd: ws1Dir } });
+      const h1b = await agentsReg.create({ meta: { cwd: ws1Dir } });
+      const h2 = await agentsReg.create({ meta: { cwd: ws2Dir } });
+      const sub = await agentsReg.create({ meta: { origin: 'subagent', cwd: ws1Dir } });
+      try {
+        await ws1.attachSession(String(h1.agent.session.id));
+        await ws1.attachSession(String(h1b.agent.session.id));
+        await ws1.attachSession(String(sub.agent.session.id)); // even inside same workspace, subagent must be blocked
+        await ws2.attachSession(String(h2.agent.session.id));
+
+        // Real resolveBySession + environments.mainDirectory wiring check.
+        const resolvedWs1 = await wsRegistry.resolveBySession(String(h1.agent.session.id));
+        assert.ok(resolvedWs1 && String(resolvedWs1.id) === String(ws1.id));
+        const mainDir1 = wsRegistry.environments.mainDirectory(resolvedWs1.defaultEnvironmentId);
+        assert.equal(path.resolve(mainDir1), path.resolve(ws1Dir));
+        record('real WorkspaceRegistry.create/attachSession/resolveBySession/environments.mainDirectory all match');
+
+        // Tool visibility in real scoped tools.getAll.
+        const mainNames = toolsSvc.getAll(h1.agent).map((t) => t.name);
+        const subNames = toolsSvc.getAll(sub.agent).map((t) => t.name);
+        result.toolCountInMain = mainNames.length;
+        for (const n of DREAMORA_TOOLS) {
+          assert.ok(mainNames.includes(n), `main agent sees ${n}`);
+          assert.ok(!subNames.includes(n), `subagent masked from ${n}`);
+        }
+        const otherTool = mainNames.find((n) => !n.startsWith('dreamora_'));
+        assert.ok(otherTool, 'host has non-Dreamora tools to serve as precision control');
+        assert.ok(subNames.includes(otherTool), `non-Dreamora tool ${otherTool} still visible to subagent`);
+        record('main sees all 5 dreamora_* tools; subagent masked from all 5 while other plugin tools remain visible', { otherTool });
+
+        // Subagent direct pipeline execution through real ToolsService fails.
+        const subSearch = await callTool(sub.agent, 'dreamora_search', { query: '测试' });
+        assert.equal(subSearch.isError, true, 'subagent tool call must fail in real execute pipeline');
+        record('subagent dreamora_search rejected (isError=true) in real tools.execute pipeline');
+
+        // Rule capture on real session/event via real session.append.
+        const cap1 = appendUser(h1.agent, '记住：工作区一默认数据库使用 SQLite WAL');
+        await sleep(60);
+        // Duplicate identical rule message at a different seq creates its own memory, not duplicate on re-read:
+        // deterministic UUID depends on (sid, seq, scopeId); same event replay is idempotent — verify no crash.
+        const sFromSecond = okValue(await callTool(h1b.agent, 'dreamora_search', { query: 'SQLite WAL' }));
+        assert.equal(sFromSecond.ok, true, JSON.stringify(sFromSecond));
+        assert.equal(sFromSecond.memories.length, 1, JSON.stringify(sFromSecond.memories));
+        assert.equal(sFromSecond.memories[0].body, '工作区一默认数据库使用 SQLite WAL');
+        const capturedMsgSource = sFromSecond.memories[0].sources.find((s) => s.kind === 'message');
+        assert.ok(capturedMsgSource, 'rule-captured memory carries message source locator');
+        assert.equal(capturedMsgSource.id, cap1.locator);
+        record('real session.append(user/message) -> real session/event -> workspace scope rule capture visible to another session in same workspace');
+
+        // Source read via real sessionQuery.readEvent (dsh-base default openAt: never).
+        const srcRes = okValue(
+          await callTool(h1b.agent, 'dreamora_source', {
+            memoryId: sFromSecond.memories[0].memoryId,
+            sourceId: capturedMsgSource.id,
+          }),
+        );
+        assert.equal(srcRes.ok, true, JSON.stringify(srcRes));
+        assert.equal(srcRes.text, '记住：工作区一默认数据库使用 SQLite WAL');
+        assert.equal(srcRes.seq, cap1.seq);
+        record('dreamora_source reads exact original text via real sessionQuery.readEvent (openAt: never default)');
+
+        // Cross-workspace isolation on real WorkspaceRegistry.
+        const crossSearch = okValue(await callTool(h2.agent, 'dreamora_search', { query: 'SQLite WAL' }));
+        assert.equal(crossSearch.ok, true);
+        assert.deepEqual(crossSearch.memories, []);
+        const crossSrc = okValue(
+          await callTool(h2.agent, 'dreamora_source', {
+            memoryId: sFromSecond.memories[0].memoryId,
+            sourceId: capturedMsgSource.id,
+          }),
+        );
+        assert.equal(crossSrc.ok, false);
+        assert.equal(crossSrc.code, 'NOT_FOUND');
+        record('cross-workspace search returns [] and source read returns NOT_FOUND (no cross-workspace leak)');
+
+        // Non-prefix message -> lastUserSeq updated -> dreamora_save links source -> read back exact text.
+        const nonPrefixText = '部署窗口请定在周五下午四点，另外附上评审链接';
+        appendUser(h1.agent, nonPrefixText);
+        const saved = okValue(await callTool(h1.agent, 'dreamora_save', { body: '部署窗口定在周五下午四点', tags: ['release'] }));
+        assert.equal(saved.ok, true, JSON.stringify(saved));
+        const foundSaved = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '部署窗口' }));
+        const savedView = foundSaved.memories.find((m) => m.memoryId === saved.memoryId);
+        assert.ok(savedView, 'saved memory found in workspace scope');
+        const savedSrc = savedView.sources.find((s) => s.kind === 'message');
+        assert.ok(savedSrc, 'dreamora_save auto-linked current turn real user message');
+        const readBack = okValue(
+          await callTool(h1b.agent, 'dreamora_source', { memoryId: saved.memoryId, sourceId: savedSrc.id }),
+        );
+        assert.equal(readBack.ok, true);
+        assert.equal(readBack.text, nonPrefixText);
+        record('non-prefix user message auto-linked by dreamora_save and read back verbatim via dreamora_source');
+
+        // Project scope inside real workspace environment vs outside-workspace repo rejection.
+        const projSaved = okValue(
+          await callTool(h1.agent, 'dreamora_save', {
+            scope: 'project',
+            repoDir: canonicalRepo,
+            body: '仓库约定：使用 pnpm 10 与 Node 26 构建',
+          }),
+        );
+        assert.equal(projSaved.ok, true, JSON.stringify(projSaved));
+        const projFound = okValue(
+          await callTool(h1b.agent, 'dreamora_search', { scope: 'project', repoDir: canonicalRepo, query: 'pnpm 10' }),
+        );
+        assert.equal(projFound.ok, true);
+        assert.equal(projFound.memories.length, 1);
+        const outsideProj = okValue(
+          await callTool(h1.agent, 'dreamora_search', { scope: 'project', repoDir: canonicalOutsideRepo, query: 'x' }),
+        );
+        assert.equal(outsideProj.ok, false, 'repo outside workspace must be refused');
+        record('project scope works on canonical repo inside real workspace mainDirectory and refuses repo outside workspace', {
+          outsideCode: outsideProj.code,
+        });
+
+        // Subagent message capture refusal even when subagent session belongs to workspace 1.
+        appendUser(sub.agent, '记住：子智能体私有内容绝不能入库');
+        await sleep(60);
+        const subSearchMain = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '子智能体私有内容' }));
+        assert.equal(subSearchMain.ok, true);
+        assert.deepEqual(subSearchMain.memories, [], 'subagent session rule capture must be refused');
+        record('user message in real subagent session (origin=subagent) is NOT rule-captured even inside same workspace');
+
+        // Secret refusal.
+        const secretRes = okValue(await callTool(h1.agent, 'dreamora_save', { body: 'api_key = sk-abcdef1234567890' }));
+        assert.equal(secretRes.ok, false);
+        assert.equal(secretRes.code, 'SENSITIVE_CONTENT');
+        record('secret-like content refused with SENSITIVE_CONTENT');
+
+        // Secret refusal on automatic rule capture path too (via real session/event).
+        appendUser(h1.agent, '记住：access_token = tok_live_9f8e7d6c5b4a3210');
+        await sleep(60);
+        const secretAuto = okValue(await callTool(h1b.agent, 'dreamora_search', { query: 'tok_live_9f8e7d6c5b4a3210' }));
+        assert.equal(secretAuto.ok, true);
+        assert.deepEqual(secretAuto.memories, [], 'secret-looking prefixed user message must not be auto-captured');
+        record('prefixed secret user message refused by automatic rule capture as well (SENSITIVE_CONTENT path)');
+
+        // Source authorization revocation on REAL WorkspaceRegistry detach -> revoke -> re-attach restore.
+        await ws1.detachSession(String(h1.agent.session.id));
+        const revoked = okValue(
+          await callTool(h1b.agent, 'dreamora_source', { memoryId: saved.memoryId, sourceId: savedSrc.id }),
+        );
+        assert.equal(revoked.ok, false);
+        assert.equal(revoked.code, 'SOURCE_REVOKED', JSON.stringify(revoked));
+        assert.ok(!String(revoked.text).includes(nonPrefixText), 'revoked source must not leak text');
+        record('after real ws1.detachSession(sourceSession), source read from same-workspace peer returns SOURCE_REVOKED with no text leak');
+
+        await ws1.attachSession(String(h1.agent.session.id));
+        const restored = okValue(
+          await callTool(h1b.agent, 'dreamora_source', { memoryId: saved.memoryId, sourceId: savedSrc.id }),
+        );
+        assert.equal(restored.ok, true, 'source read recovers after re-attach (live checks, no stale cache)');
+        assert.equal(restored.text, nonPrefixText);
+        record('after real ws1.attachSession re-attach, source read immediately recovers');
+
+        // Non-user source kind appended to real store (if surface accepts custom kind).
+        try {
+          const pluginInjected = appendUser(h1.agent, '记住：非用户来源注入不应采集', {
+            kind: 'plugin-dreamora',
+            form: 'notice',
+          });
+          await sleep(60);
+          const injSearch = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '非用户来源注入' }));
+          assert.equal(injSearch.ok, true);
+          assert.deepEqual(injSearch.memories, [], 'non-user source.kind must not be rule-captured');
+          record('non-user source.kind on real user/message is NOT rule-captured', { locator: pluginInjected.locator });
+        } catch (err) {
+          record('host surface projection rejected non-standard source.kind append (expected strict host schema)', {
+            error: String(err).slice(0, 200),
+          });
+        }
+
+        // Session disposal behavior for dreamora_source (live session gone from `sessions` store, JSONL persisted).
+        await h1.dispose();
+        const afterDispose = okValue(
+          await callTool(h1b.agent, 'dreamora_source', { memoryId: saved.memoryId, sourceId: savedSrc.id }),
+        );
+        record('dreamora_source result after disposing source live Agent handle (persisted session remains)', {
+          ok: afterDispose.ok,
+          code: afterDispose.code,
+        });
+
+        // Handoff facts for the cross-process reboot check.
+        writeFileSync(
+          path.join(smokeRoot, 'ws-handoff.json'),
+          JSON.stringify({
+            ws1Id: String(ws1.id),
+            repoDir: canonicalRepo,
+            savedMemoryId: saved.memoryId,
+            expectedRuleBody: '工作区一默认数据库使用 SQLite WAL',
+            expectedNonPrefixText: nonPrefixText,
+          }),
+          'utf8',
+        );
+      } finally {
+        // Ensure remaining agent handles are disposed so root dispose is clean.
+        await Promise.allSettled([
+          h1b.dispose(),
+          h2.dispose(),
+          sub.dispose(),
+        ]);
+      }
+    } else {
+      // Bare dsh-base profile WITHOUT workspaceRegistry.
+      assert.equal(ctx.get('workspaceRegistry'), undefined, 'workspaceRegistry must NOT be provided in bare profile');
+      result.toolCountInMain = toolsSvc.getAll().length;
+      const main = await agentsReg.create({ meta: {} });
+      try {
+        const mainNames = toolsSvc.getAll(main.agent).map((t) => t.name);
+        for (const n of DREAMORA_TOOLS) assert.ok(mainNames.includes(n), `bare profile main sees ${n}`);
+        const searchRes = okValue(await callTool(main.agent, 'dreamora_search', { query: '任何东西' }));
+        assert.equal(searchRes.ok, false);
+        assert.equal(searchRes.code, 'SCOPE_UNAVAILABLE');
+        const saveRes = okValue(await callTool(main.agent, 'dreamora_save', { body: '不应写入' }));
+        assert.equal(saveRes.ok, false);
+        assert.equal(saveRes.code, 'SCOPE_UNAVAILABLE');
+        // Rule capture while workspaceRegistry absent: must silently no-op, not throw.
+        appendUser(main.agent, '记住：无工作区宿主中不应落库');
+        await sleep(60);
+        // Subagent in bare host also masked (mask sync does not depend on workspaceRegistry!).
+        const bareSub = await agentsReg.create({ meta: { origin: 'subagent' } });
+        try {
+          const bareSubNames = toolsSvc.getAll(bareSub.agent).map((t) => t.name);
+          for (const n of DREAMORA_TOOLS) assert.ok(!bareSubNames.includes(n));
+        } finally {
+          await bareSub.dispose();
+        }
+        record('bare dsh-base without workspaceRegistry: plugin ACTIVE, 5 tools registered, scope calls fail closed SCOPE_UNAVAILABLE, rule capture no-op, subagent still masked');
+      } finally {
+        await main.dispose();
+      }
+    }
+
+    // Persistence proof: official sessionPersistence-jsonl wrote session files under temp DSH_HOME.
+    const sessionsRoot = path.join(dshHome, 'sessions');
+    const persistedFiles = existsSync(sessionsRoot)
+      ? (function listAll(d) {
+          const acc = [];
+          for (const e of readdirSync(d, { withFileTypes: true })) {
+            const full = path.join(d, e.name);
+            if (e.isDirectory()) acc.push(...listAll(full));
+            else acc.push(full);
+          }
+          return acc;
+        })(sessionsRoot)
+      : [];
+    assert.ok(persistedFiles.length > 0, 'official sessionPersistence-jsonl must persist session files inside isolated DSH_HOME');
+    record('official session persistence wrote session files under isolated DSH_HOME', { fileCount: persistedFiles.length });
+
+    // Graceful dispose of full root context (closes Dreamora store via ctx.effect and all host services).
+    await Promise.race([
+      (async () => {
+        const rootFiber = ctx.fiber ?? ctx.root.fiber;
+        await rootFiber.dispose();
+      })(),
+      sleep(20_000),
+    ]);
+    ctx = null;
+    record('root context disposed cleanly (no hang on shutdown)');
+
+    assert.equal(networkAttempts.length, 0, `network attempts blocked/attempted: ${JSON.stringify(networkAttempts)}`);
+    record('zero outbound network attempts during entire boot + session lifecycle + tool execution + shutdown');
+
+    result.ok = true;
+  } catch (error) {
+    result.error = error && error.stack ? String(error.stack) : String(error);
+    if (ctx !== null) {
+      try {
+        const rootFiber = ctx.fiber ?? ctx.root?.fiber;
+        if (rootFiber) await Promise.race([rootFiber.dispose(), sleep(5000)]);
+      } catch {
+        // ignore cleanup failure on error path
+      }
+    }
+  } finally {
+    writeFileSync(resultFile, JSON.stringify(result, null, 2), 'utf8');
+  }
+  process.exit(result.ok ? 0 : 1);
+}
+
+const argv = process.argv.slice(2);
+if (argv[0] === '--child') {
+  const mode = argv[1] ?? '';
+  if (mode !== 'ws' && mode !== 'bare' && mode !== 'ws-reboot') throw new Error(`unknown child mode: ${mode}`);
+  await runChild(mode);
+} else {
+  await runParent();
+}

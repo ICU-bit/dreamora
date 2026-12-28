@@ -1,22 +1,23 @@
-# Dreamora · 开发交接｜2026-12-28（Core + DSH 宿主适配层合成测试通过，准备隔离真机冒烟）
+# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离 profile 冒烟全过）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
-**当前交接状态：独立 Core 保持稳定；新增私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`），已通过全部合成测试与类型检查；未 push；尚未在任何真实 DSH profile 中安装或加载。**
+**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根（含真实 `WorkspaceRegistry`、真实 `sessionQuery`、跨进程重启）的零模型、零网络外发冒烟。未 push；未写入用户真实 `~/.dsh` / `~/.agents`。**
 
 **下次从这里开始（按顺序读）：**
-1. 本文档本节（最新状态 + 环境复现 + 坑表 + 下一步真机隔离冒烟方案）。
-2. `docs/zh-CN/dsh-adapter.md`（英文 `docs/en/dsh-adapter.md`）：适配层完整契约、5 个工具、三种 scope、来源撤权规则、已验证/未验证矩阵。
-3. `packages/dsh-plugin/src/index.ts`（入口 `apply` / `inject` / 生命周期）、`scope.ts`（scope 解析）、`source.ts`（来源撤权）、`tools.ts`（5 个 `defineTool` 工具）。
+1. 本文档本节（最新状态 + 环境复现 + 坑表 + 真机冒烟结果与剩余边界）。
+2. `docs/zh-CN/dsh-adapter.md`（英文 `docs/en/dsh-adapter.md`）：适配层完整契约、5 个工具、三种 scope、来源撤权规则、合成/真机冒烟验证矩阵与未验证项。
+3. `packages/dsh-plugin/src/index.ts`（入口 `apply` / 硬 `inject = ['tools']` + 动态 `ctx.get` / 生命周期）、`scope.ts`、`source.ts`、`tools.ts`、`security.ts`，以及真机冒烟脚本 `scripts/smoke-dsh-profile.mjs`。
 
 ### 1. Git 基线与提交链（截至 2026-12-28 本次交接提交前）
 
 - 远端：`https://github.com/ICU-bit/dreamora` 的 `origin/main` = **`3bd9a99`**（本地只 fetch/提交，**未 push**）。
 - 本地 `main` 依次新增（领先 `origin/main` 多笔；用 `git log -1 --oneline -- HANDOFF.md` 可定位最新交接提交号）：
-  1. **`b47d903`** `docs: sync local test counts and record scope isolation checks`（修正 3 处旧测试计数文档；仅本地）。
-  2. **`9dc4739`** `feat: add synthetic-verified DSH host adapter package`（25 个文件：新增 `packages/dsh-plugin` 源码 9 个 `.ts` + 4 个 `.mjs` 测试 + 配置与 `cordis.patch.yml`，更新根 `package.json` / `pnpm-lock.yaml` / `CHANGELOG.md` / 双语 `development.md`，新增双语 `dsh-adapter.md`）。
-  3. **`4d13ace`** `docs: record adapter handoff, environment guide, and per-commit HANDOFF rule`（补写本交接块；在 `CONTRIBUTING.md` 与本文档写入“每次本地提交必须同步更新 HANDOFF.md”规则）。
-  4. **本交接文档所在最新提交** `fix: make workspace and session query services optional in adapter`：把硬 `inject` 从 `['tools', 'workspaceRegistry', 'sessionQuery']` 改为 `['tools']`，`workspaceRegistry` 与 `sessionQuery` 在 `src/index.ts` 经 `ctx.get(...)` 动态解析（fail-closed 且支持热挂载后即时生效）；`host-integration.test.mjs` 新增第 3 个测试覆盖“缺服务激活 + 拒绝对应 scope + 热挂载恢复 + 不回补缺席期间消息”；同步更新双语文档与 `CHANGELOG.md` 计数（适配器 **14/14 通过**）。
+  1. **`b47d903`** `docs: sync local test counts and record scope isolation checks`（修正 3 处旧测试计数文档）。
+  2. **`9dc4739`** `feat: add synthetic-verified DSH host adapter package`（新增 `packages/dsh-plugin` 源码 9 个 `.ts` + 4 个 `.mjs` 测试 + 配置与 `cordis.patch.yml` 等）。
+  3. **`4d13ace`** `docs: record adapter handoff, environment guide, and per-commit HANDOFF rule`（写入“每次本地提交必须同步更新 HANDOFF.md”规则）。
+  4. **`7c3e412`** `fix: make workspace and session query services optional in adapter`（硬 `inject` 改为 `['tools']`，`workspaceRegistry`/`sessionQuery` 经 `ctx.get` 动态解析；新增第 3 个集成测试覆盖缺服务激活/fail-closed/热挂载恢复；适配器 14 项测试）。
+  5. **本交接文档所在最新提交** `test: add real isolated DSH profile smoke and tighten credential filter`：新增 `scripts/smoke-dsh-profile.mjs` 与根脚本 `smoke:dsh`；在真机冒烟中发现并修复 `security.ts` 漏拦 `api_key = ...`/`access_token = ...` 通用密钥赋值的问题（新增 `credential-assignment` 正则与正负例单测、规则采集拒写验证）；同步双语 README、`development.md`、`dsh-adapter.md` 与 `CHANGELOG.md`。
 - 接手先跑 `git status -sb` 与 `git log --oneline -6`。所有提交只本地、不 push；推送必须用户明确授权。
 
 ### 2. 本机环境与可复现构建命令（重要，别用默认 PATH 里的 pnpm 12）
@@ -47,8 +48,9 @@
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false --config.package-manager-strict=false install --registry=https://registry.npmmirror.com --config.auto-install-peers=false --fetch-timeout=60000
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false run typecheck
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false test
+  & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false run smoke:dsh
   ```
-  最后一次实测（提交 `9dc4739` 前）：`typecheck` exit 0；Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**；适配器 **14 项全过（0 失败 0 跳过）**。
+  最后一次实测（本次交接提交前）：`typecheck` exit 0；Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**；适配器 **14 项全过（0 失败 0 跳过）**；`smoke:dsh` exit 0（`ws` 25 项检查、`bare` 11 项检查、`ws-reboot` 跨进程重启持久化全过，3 次启动均约 4 秒，网络尝试均为 0，真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异）。
 - 包依赖注意：`autoInstallPeers` 已统一关闭（`pnpm-lock.yaml` 里 `settings.autoInstallPeers: false`）。`packages/dsh-plugin` 所有需要的 peer 依赖都以精确 `0.4.0-rc.1` 显式写在 `devDependencies`（最后一级补链为 `dsh-compaction` → `dsh-commands` → `dsh-attachment`）。改依赖安装时**务必带 `--config.auto-install-peers=false`**，否则会拉入多版本内部包混装。`package.json` 的 `engines.dsh` 声明为 `>=0.4.0-rc.1 <0.5.0`。
 
 ### 3. 已踩过的坑与规避（接手勿再踩）
@@ -68,7 +70,14 @@
    - DB 文件名必须绝对路径、`.sqlite` 结尾、`resolve(filename) === filename`（**不能混用 `/` 和 `\`**，否则直接抛 `MemoryError: DATABASE_LOCATION`！）、不在仓库根内也不在 `process.cwd()` 内、父目录已存在且 `realpathSync.native(dirname) === dirname`。
    - 测试里用 `join(mkdtempSync(join(tmpdir(), 'prefix-')), 'nested', 'dreamora.sqlite')` 这种纯 `path.join` 构造最安全；插件 `apply` 会先 `mkdirSync(dirname, { recursive: true })`。
    - Core `body` 上限是 **`value.length <= 2000`（UTF-16 码元数，不是字节）**；tags 最多 32 个、每个 `validId` 且长度 ≤64；source id 过 `validId`（≤512 字符）。
-   - 密码类敏感词正则已支持半角/全角冒号等号（`[:=：＝]`），不会误伤“密码是什么”。
+   - 密码与密钥赋值类敏感词正则已支持半角/全角冒号等号（`[:=：＝]`），不会误伤“密码是什么”；已覆盖 `password`/`密码` 及 `api_key`/`access_token`/`client_secret` 等赋值（非空值 ≥8 字符）。自由文本 JWT/口头 Bearer 不在专用正则内。
+4. **真机 DSH `0.4.0-rc.1` 冒烟与组合根踩坑（已解决）**：
+   - **`dsh-base` 含 `session-title-llm` 与 `auxiliary-model-*` 行**：只要往真会话 append 首条用户消息，官方 `session-title-llm` 就会触发模型起标题！任何“不调模型”的真机测试必须在 overlay 把这些行设 `disabled: true`（`smoke-dsh-profile.mjs` 已全部禁掉，并关 `session-telemetry-otel`、`hmr`、`tool-web`、`tool-subagent*`）。
+   - **补丁按 `id` 覆盖时替换整个 `config` 对象而非深合并**（`dsh-base/cordis.patch.yml` 注释明确说明）；profile `cordis.patch.yml` 写在文件里时，**JSON 本身就是合法 YAML 1.2**，用 `JSON.stringify` 生成 `.yml` 补丁文件零转义歧义。
+   - **官方本地 link 免 pnpm**：`linkedProfileRoots`（`dsh-app-boot`）会扫描 profile `node_modules` 下指向 profile/profilesDir 之外的符号链接（包括 `@scope/*` 子目录）。用 `fs.symlinkSync(pluginDir, linkPath, 'junction')` 建 Windows 目录联接（无需管理员权限，且 `Dirent.isSymbolicLink()` 为 true），即可被 `createRuntimeResolution` 的 `linkedRoots` 原生识别，完全绕开本机损坏的 pnpm 12。
+   - **模块互操作**：`createRequire` 解析 `@deepseek-ai/cordis` 拿到 `lib/index.js`，其中只导出 `Fiber` 类（没有顶层 `FiberState` 导出）；判断插件条目 ACTIVE 最稳的办法是比较 `entry.fiber.state` 与全体活跃插件 fiber state 众数（实测 ACTIVE = `2`）。子进程 import 官方包统一用 `pathToFileURL(rootRequire.resolve(pkg)).href` 从 DSH 安装锚点解析，保证加载的是宿主同一份包。
+   - **真实 `session/event` 与 Agent 契约已核实**：`session/event` 回调参数为 `(session, event)` 且按 `carrier = scopeTarget(session, ...)` 作用域派发（必须用 `{ global: true }` 才能跨会话收到，官方 `dsh-api-session-controller` 同做法）；`session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }), { surfaceOp: 'append' })` 返回单个 event 对象（`.seq`）；`Session.inheritedEventCount` 属性真实存在；`ReactLoopAgent` 就是 `createScope(loopCtx, this)` 故 `scopeOf(agent.ctx) === agent`。
+   - **来源撤权与持久化真机行为（非缺陷，符合设计）**：跨工作区读来源返回 `NOT_FOUND`（不泄露记忆是否存在）；真实 `detachSession(源会话)` 立即 `SOURCE_REVOKED`、重新 `attachSession` 立即恢复；销毁 live Agent 句柄后及跨进程重启后，`sessionQuery.readEvent` 在默认 `openAt: 'never'` 下仍能从持久化会话数据读回逐字原文（已实测 `matchesOriginalText: true`）。
 
 ### 4. 适配层当前契约速览（与 `docs/zh-CN/dsh-adapter.md` 一致）
 
@@ -95,14 +104,23 @@
   - 因此若插件写死 `inject = ['tools', 'workspaceRegistry', 'sessionQuery']`，在不带 workspace 的 profile（如 `headless`、裸 `base`）里会**永远卡在 fiber 等待注入、静默不启动**。修正方向：硬 `inject` 只保留 `['tools']`，在 `apply`/回调中通过 `ctx.get('workspaceRegistry')` 和 `ctx.get('sessionQuery')` 动态取服务并做 fail-closed 包装（缺 `workspaceRegistry` 时 scope 操作返回 `SCOPE_UNAVAILABLE`；缺 `sessionQuery` 时 `dreamora_source` 返回拒绝但基础增删查仍可用）。
 - 其他后续可考虑参考的社区实现（仅参考机制，勿直接引入依赖）：`Phant0Meow/dsh-meow-memory`（436 星）、`kenz1117/dsh-engram`（91 星，用 `new Context()` + 真实 `ToolsService` + `cordis-plugin-loader` 做组合测试）、`STARDUSTLC666/dsh-dream`（真人 `source.kind === 'user'` 过滤思路）。
 
-### 6. 隔离真机冒烟执行计划（接手下一步）
+### 6. 隔离真机冒烟执行结果（已完成）与后续可选方向
 
-1. ~~把 `workspaceRegistry`/`sessionQuery` 改为可选动态服务~~（已完成并提交，14 项测试通过）。
-2. 写可复现冒烟脚本（计划放 `packages/dsh-plugin/scripts/smoke-real-dsh.mjs`）：
-   - 在全新临时目录建 `DSH_HOME`、`DSH_AGENTS_HOME`、工作区目录和独立 profile；overlay 禁用 telemetry / HMR / 不必要联网项，保留 `dsh-base` 的真实 `tools`、`tool-registry-native`、`system-prompt`、`agent`、`session-query-sqlite` 以及真实 `dsh-workspace`（若其构造依赖的 storage 已在 base 中满足，直接挂 `@deepseek-ai/dsh-workspace`）。
-   - 子进程设隔离环境变量运行真实 `0.4.0-rc.1` 宿主组合树并加载编译后的 `@dreamora/dsh-plugin`（`dist/index.js`），通过临时探针插件在进程内断言：插件 fiber ACTIVE、5 个工具真实注册、真实服务接口签名匹配、（在不触发任何 LLM 请求的前提下）用真实 session/workspace 事件验证采集/检索/工具隔离/来源读取与撤权。
-   - 全程禁模型调用；前后比对 `~/.dsh` 和 `~/.agents` 文件元数据零变更；结束后释放根 fiber 并清理临时目录（保留脱敏冒烟结果摘要）。
-3. 冒烟通过后更新双语文档、`CHANGELOG.md` 和本 `HANDOFF.md`，本地 commit（不 push），向用户汇报真实结果与仍属未验证的边界（完整对话调模型、UI 注入等）。
+`scripts/smoke-dsh-profile.mjs`（根命令 `pnpm run smoke:dsh`）已落地并全绿通过，结构如下（后续回归直接跑即可，不必重写）：
+
+- **父进程安全护栏**：快照真实 `~/.dsh` 与 `~/.agents` 的文件元数据（仅路径/类型/size/mtimeMs，**从不读文件内容**，不跟随 junction），断言冒烟前后元数据完全一致（0 差异才判 PASS，结果放在 `finally` 中即使子进程失败也强制比对并打印差异）。为每个子进程注入全新临时 `DSH_HOME`、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED=1`、`DSH_TELEMETRY_MODE=DISABLED`，删除 `DEEPSEEK_API_KEY`/`OPENAI_API_KEY` 等凭据环境变量，`cwd` 设为临时目录。
+- **子进程断网与硬隔离**：启动前校验 `DSH_HOME`/`DSH_AGENTS_HOME` 位于临时 `SMOKE_ROOT` 下；patch `fetch`/`http.request`/`https.request`/`net.Socket.prototype.connect`/`net.connect`/`tls.connect` 拒绝所有 TCP 出站并记录次数（放行本地命名管道 IPC），最终断言 `networkAttempts.length === 0`。
+- **三次真实启动**（每次都走官方 `initProfile`（首次）→ profile `node_modules/@dreamora/dsh-plugin` junction → `loadProfile`（断言 `skippedBundles=[]`、两层 bundle 均在）→ `createRuntimeResolution`（断言 `linkedRoots` 含本插件）→ profile 用户层 `cordis.patch.yml` 覆盖 `dreamora` 行 `databasePath` + `overlayPaths` 补丁层 → `boot`（`prepare` 中按官方 `runProfile` 方式 provide `profileContext`、`DSH_LAUNCH_ENVIRONMENT_KEY`、挂 `PluginPackages` 与 `provideCmdline`）→ `loader.await()` → `auditStartupEntries`）：
+  1. `ws`（`dsh-base` + overlay 插入 `workspace` 行）：25 项检查全过（fiber ACTIVE、24 工具含 5 个 Dreamora、真 `WorkspaceRegistry` 归属与 `mainDirectory`、真子智能体工具屏蔽且不影响官方工具、真 `session.append` 触发规则采集、`dreamora_source` 精确回读、跨工作区隔离 `NOT_FOUND`、非前缀消息自动关联来源、project scope 与 `REPO_OUTSIDE_WORKSPACE`、子会话同工作区也不采集、秘密拒写（工具+自动采集双路）、`detachSession` 撤权与重挂恢复、非用户来源不采集、dispose 后来源可读、JSONL 持久化落盘、根上下文干净 dispose）。
+  2. `bare`（纯 `dsh-base`，无 `workspaceRegistry`）：11 项检查全过（插件 ACTIVE、5 工具注册、`SCOPE_UNAVAILABLE` fail-closed、规则采集空跑、无 workspace 下子智能体仍被 mask）。
+  3. `ws-reboot`（新子进程重启同一 `dshHome` 与同一 DB）：跨进程持久化全过（`wsRegistry.get` 取回持久化工作区、`workspace` 与 `project` 记忆及 UUID 绑定 JSON 完整保留、上一进程历史会话的来源原文逐字读回）。
+  - 调试临时目录默认全部自动清理；排查失败可加环境变量 `SMOKE_KEEP_TEMP=1` 保留现场，或用 `DSH_INSTALL_ANCHOR=<.../@deepseek-ai/dsh/package.json>` 指向其他机器上的 `0.4.0-rc.1` 安装。
+
+**后续候选方向（按风险/依赖排序，涉及用户真实环境或外部副作用的必须先问用户）：**
+1. **正式 `dsh plugin add` 安装路径验收**（涉及用户真实 profile 与本机 pnpm 12 symlink 问题，**需用户授权并等用户回来拍板**）：先解决/绕开 pnpm 12（例如把纯 JS pnpm 10 放进隔离 PATH，或仅在临时 `DSH_HOME` 里验证 `dsh plugin --profile <name>` 的 pnpm 调用是否接受 PATH 前置的 pnpm 10 shim）。
+2. **真实 `0.3.0-rc.4` 运行时戳记 vs 全局 `0.4.0-rc.1` CLI 分叉的处置方案**：本机正式 DSH runtime 目录戳记仍是 `0.3.0-rc.4`，而插件要求 `>=0.4.0-rc.1 <0.5.0`；升级正式运行时或切换官方启动方式会改用户环境，**必须用户在场确认**。
+3. **模型相关能力**（需用户明确授权且确认 API/订阅成本与隐私边界，当前用户未授权调模型）：模型自动抽取、自动上下文召回注入、真实对话验收。
+4. **完整 `dsh-web-app` 浏览器组合根 + UI（记忆中心/来源折叠面板）与 fork 继承前缀在真实 store 的端到端 append 验收**。
 
 ---
 

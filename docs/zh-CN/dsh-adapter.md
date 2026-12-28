@@ -2,11 +2,11 @@
 
 [中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**状态：适配契约已在合成宿主测试中验证；未安装到任何真实 DSH profile，未达到可安装的 alpha.1。**
+**状态：适配层已通过合成宿主测试与真实 DSH `0.4.0-rc.1` 隔离 profile 组合根冒烟（含跨进程重启）；未安装到用户真实 DSH profile，未达到可安装的 alpha.1。**
 
 `packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
-**验证边界（重要）**：本轮只在临时目录的合成会话/工作区替身与真实 Cordis / `ToolsService` 管线上运行测试。未执行 `dsh plugin add` 或 profile 安装，未加载到真实 DSH，未读写 `~/.dsh`，未读取真实会话文件，未调用任何模型，也未做插件重启/卸载真机验收。本机 `~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 仍戳记 `0.3.0-rc.4`，而全局 npm CLI 是 `0.4.0-rc.1`；适配层当前只按 `0.4.0-rc.1` 接口编写，真机测试前必须先确认实际加载的宿主版本。
+**验证边界（重要）**：验证分两层：①合成会话/工作区替身 + 真实 Cordis / `ToolsService` 管线的自动化测试（14 项）；②通过官方 `@deepseek-ai/dsh-app-boot`（`loadProfile` + `createRuntimeResolution` + `boot` + `PluginPackages` + `readProfilePatches`）在**临时隔离 `DSH_HOME` / `DSH_AGENTS_HOME`** 下启动真实 DSH `0.4.0-rc.1` 组合根（`dsh-base` + `dsh-workspace` + `@dreamora/dsh-plugin` bundle），覆盖 3 次真实进程启动与跨进程重启（命令 `pnpm run smoke:dsh`，脚本 `scripts/smoke-dsh-profile.mjs`）。冒烟全程屏蔽外网 TCP/HTTP/fetch 且实测 0 次网络尝试、禁用 `session-title-llm` 与所有 `auxiliary-model-*` 行、未调用任何模型，前后比对真实 `~/.dsh` 与 `~/.agents` 文件元数据（仅路径/大小/mtime，不读正文）为 **0 差异**。未执行 `dsh plugin add` 安装器、未写入用户真实 profile、未打开 `dsh-web-app` 浏览器会话。本机 `~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 仍戳记 `0.3.0-rc.4`，而全局 npm CLI 是 `0.4.0-rc.1`；适配层当前只兼容 `0.4.0-rc.1` 接口。
 
 ## 1. 复用的官方/成熟机制
 
@@ -44,7 +44,7 @@
 | `dreamora_forget` | `memoryId`（必填）、`revision`（必填）、`scope`、`repoDir` | 走 `store.remove` 写墓碑，清除正文、标签和来源链接；同 ID 重放不会复活，旧 revision 写入冲突。只影响指定 scope。 |
 | `dreamora_source` | `memoryId`（必填）、`sourceId`（必填）、`scope`、`repoDir` | 读取该记忆已关联的某条 `message` 来源原文，每次调用重新鉴权（见第 4 节）。 |
 
-**敏感内容与格式防线**（`src/security.ts`）：正文与标签在写入/更正/规则采集前过滤私钥块（`-----BEGIN ... PRIVATE KEY-----`）、常见 API token（GitHub/OpenAI/Anthropic/Slack/AWS 等形态）、JWT、Bearer token、含半角/全角 `:`/`=` 的密码赋值（如 `password=...`、`密码：...`，避免把“密码是什么”误判为赋值）。拒绝时返回 `SENSITIVE_CONTENT`，只给类别标签、绝不回显秘密原文。标签做 `trim` + NFC + 去重，最多 32 个且每个 ≤64 字符。此过滤器是纵深防御启发式规则，**不是完备的秘密识别保证**；数据库本身未加密。
+**敏感内容与格式防线**（`src/security.ts`）：正文与标签在写入/更正/规则采集前过滤：私钥块（`-----BEGIN ... PRIVATE KEY-----`）；GitHub token（`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` + ≥20 字符，`github_pat_` + ≥20 字符）；OpenAI 风格 `sk-` + ≥20 字符；AWS `AKIA` + 16 位；Slack `xox[baprs]-` + ≥10 字符；Google `AIza` + 35 字符；`password`/`passwd`/`密码`/`口令` 赋值（半角/全角 `:` 或 `=`，英文值 ≥4 字符、中文值 ≥3 字符）；以及通用密钥赋值 `api_key`/`apikey`/`secret-key`/`access_token`/`auth_token`/`refresh_token`/`client_secret`/`api_secret`（支持 `-`/`_` 分隔与半角/全角 `:`/`=`，非空值 ≥8 字符，避免误伤短数字如 `access_token = 1234`）。**注意**：不成赋值形式的自由文本 JWT、口头 Bearer 描述不在专用正则内，避免把“密码是什么”误判为赋值。拒绝时返回 `SENSITIVE_CONTENT`，只给类别标签、绝不回显秘密原文。标签做 `trim` + NFC + 去重，最多 32 个且每个 ≤64 字符。此过滤器是纵深防御启发式规则，**不是完备的秘密识别保证**；数据库本身未加密。
 
 ## 4. 来源查阅与撤权（`readAuthorizedSource`）
 
@@ -91,12 +91,25 @@
   - `source-revocation.test.mjs`（4 项）：基线可读与未关联不调 `readEvent`；来源工作区删除/global 跨工作区拒绝/会话迁移/会话删除/调用方工作区删除全部 fail-closed 且不泄露 `secret-host-path`；子智能体、fork 继承前缀、`form` 注入等全部拒绝；`readEvent` 异步等待期间撤权的 TOCTOU 复核拦截。
   - `host-integration.test.mjs`（3 项）：前两项在**真实 `new Context()` + 真实 `ToolsService` + 真实 `@deepseek-ai/dsh-tool-registry-native` 根 + 真实 `createScope` 与 `ctx.tools.execute` 管线 + 真实磁盘临时 SQLite** 上验证：5 个工具对主会话可见、对 `origin` 非空子会话通过真实 `restrict` 不可见且 `execute` 被拒、非 Dreamora 插件工具完全不受影响；规则前缀采集与幂等/忽略规则、跨会话同工作区共享、跨工作区不可见、来源原文读取与来源会话删除后 `SOURCE_REVOKED`、project 工具全链路增查改删与乐观锁冲突、秘密拒绝、调用方工作区解绑后全部 `SCOPE_UNAVAILABLE`；第三项验证在不挂载 `workspaceRegistry` / `sessionQuery` 时插件仍正常激活、scope 操作 fail-closed 返回 `SCOPE_UNAVAILABLE`、规则采集安全跳过，之后依次热挂载两服务，检索/写入和来源读取分别即时恢复且不回补缺席期间的消息。
 
+### 真实 DSH 0.4.0-rc.1 隔离 profile 冒烟（已验证）
+
+运行方式（需已安装全局 `@deepseek-ai/dsh@0.4.0-rc.1`；默认从 `%APPDATA%\\npm\\node_modules\\@deepseek-ai\\dsh\\package.json` 定位，或用环境变量 `DSH_INSTALL_ANCHOR=<.../package.json>` 指定）：
+
+```powershell
+pnpm run smoke:dsh   # 等价于 pnpm run build && node scripts/smoke-dsh-profile.mjs
+```
+
+- **官方装载链路**：用官方 `initProfile` 在临时 `$DSH_HOME/profiles/<name>` 创建 profile（`dsh.profile.bundles = ['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']`），以 Windows 目录联接（junction）把 `node_modules/@dreamora/dsh-plugin` 指向本包（等同官方 `linkedRoots` 本地 link 机制，无需管理员权限、不触发 pnpm 安装）；验证官方 `loadProfile` 读取包内 `dsh.bundle.patch`（`cordis.patch.yml`）且 `skippedBundles = []`（`engines.dsh` 对 `0.4.0-rc.1` 兼容门槛通过）。profile 用户层 `cordis.patch.yml` 按 `id: dreamora` 覆盖 `config.databasePath` 到临时目录，验证补丁层覆盖顺序。命令行 `--patch` 层用 `overlayPaths` 注入（禁 `session-title-llm`、`auxiliary-model-*`、`session-telemetry-otel`、`hmr`、联网/子智能体生成工具等）。
+- **真进程组合根结果**：3 次子进程启动（均通过官方 `boot` + `loader.await()` + `auditStartupEntries`）：① `ws`（`dsh-base` + 官方 `workspace` 行 `@deepseek-ai/dsh-workspace`）**25 项检查通过**，`dreamora` loader 条目 fiber state = ACTIVE（与全部活跃 fiber 众数一致，state=2），主会话可见 24 个工具（5 个 `dreamora_*` + 19 个官方工具）；② `bare`（纯 `dsh-base`，无 `workspaceRegistry`）**11 项检查通过**，插件正常激活，5 工具全部注册，scope 调用 fail-closed 返回 `SCOPE_UNAVAILABLE`，规则采集安全空跑，子智能体仍被 mask；③ `ws-reboot`（关掉第①个进程后用同一临时 `DSH_HOME` 与 SQLite 文件重启）**跨进程持久化检查通过**。3 次启动均约 4 秒，**网络尝试均为 0**，根上下文均可正常 dispose 不挂死。
+- **真对象与真事件链路确认**：真实 `WorkspaceRegistry.create/attachSession/detachSession/resolveBySession/get` 与 `environments.mainDirectory` 签名完全匹配；真实 `ctx.agents.create`（`agent-loop` 工厂）创建的 `Agent` 满足 `scopeOf(agent.ctx) === agent`（官方 `ReactLoopAgent` 即 `createScope(loopCtx, this)`），真实 `agent/created`（serial、scoped 派发）配合 `{ global: true }` 监听能把子智能体的 5 个 `dreamora_*` 全部屏蔽，同时保留官方工具（如 `job_output`）可见。在 `origin: 'subagent'` 会话上即使把会话 `attachSession` 到同一工作区，其 `记住：` 消息也不会被采集。
+- **真实事件与来源撤权确认**：直接 `session.append('user/message', createUserMessage(...), { surfaceOp: 'append' })`（不驱动模型循环）触发官方 `session/event`（参数为 `(session, event)`）完成规则采集与 `lastUserSeq` 更新；`dreamora_source` 通过真实 `sessionQuery.readEvent`（官方默认 `openAt: 'never'`）读到逐字原文；跨工作区查不到记忆且读来源返回 `NOT_FOUND`；真实 `ws.detachSession(源会话)` 后来源读取立即变为 `SOURCE_REVOKED`（不泄露正文），重新 `attachSession` 后立即恢复；销毁源 live Agent 句柄后仍可读持久化来源；**跨进程重启后，上一进程的会话已不在内存中，仍能从持久化会话数据读回逐字原话**；非 `user` `source.kind`（`form` 注入）不被采集；含 `api_key`/`access_token` 赋值的正文与 `记住：` 前缀消息均被 `SENSITIVE_CONTENT` 规则拒绝。
+- **冒烟发现并修复的真实缺陷**：①原先硬 `inject = ['tools', 'workspaceRegistry', 'sessionQuery']` 会在无 `workspaceRegistry` 的 profile 卡死，已改为 `inject = ['tools']` + 动态 `ctx.get`；②原 `security.ts` 漏掉 `api_key = ...`/`access_token = ...` 通用密钥赋值（曾让 16 位 `sk-` 值落库），已补 `credential-assignment` 正则并加正负例单测与自动采集拒写验证。
+
 ### 尚未验证（不得当作已交付产品能力）
 
-- 未在真实 DSH `profile` 中安装、加载或执行 `dsh plugin add`；`cordis.patch.yml` 未经过真实 profile 安装器验证。
-- 已在 `0.4.0-rc.1` 源码层核对 `agent/created`（serial 模式，载荷 `{ agent, source, signal? }`）、`agent/disposed`（载荷 `{ agent }`）、`session/event`（官方 `dsh-api-session-controller` 同样用 `{ global: true }` 订阅）与 `sessionQuery.readEvent` 返回结构（`session` 字段即 Session header，含 `id`/`origin`，另有 `inheritedEventCount`、`target`）。尚未在真实 profile 组合根进程里实测。
+- 已用官方 `loadProfile` 验证 `dsh.bundle.patch`（`cordis.patch.yml`）与 profile `cordis.patch.yml` 覆盖层语义；**尚未执行** `dsh plugin add`（其内部调用 profile 内 pnpm，本机 pnpm 12 有目录符号链接 `os error 2` 问题），也未写入用户真实 `~/.dsh` profile。冒烟中 `workspaceRegistry` 是通过 overlay 的 `- insert: [{ id: workspace, name: '@deepseek-ai/dsh-workspace' }]` 挂载（与 `dsh-web-app` 中该行规格一致），未启动完整 `dsh-web-app` 服务器与浏览器会话。
 - 未解决运行时版本分叉：`~/.dsh` runtime 戳记 `0.3.0-rc.4` vs 全局 CLI `0.4.0-rc.1`；`0.3.0-rc.4` 的 `workspaceRegistry` 接口与 `0.4` 的 `resolveBySession` 不同，**插件在 `0.3.0-rc.4` 上会注入或调用失败**（`engines.dsh` 已声明 `<0.5.0` 且 `>=0.4.0-rc.1`）。
-- 未做真实模型调用、自动抽取、自动上下文召回注入、UI（记忆中心/来源折叠面板）、JSON 导入导出工具化、跨设备同步或卸载保留数据的真机验收。
+- 未做真实模型调用（驱动 agent loop 跑一轮模型对话）、模型自动抽取、自动上下文召回注入、完整 `dsh-web-app` 浏览器端会话验收、UI（记忆中心/来源折叠面板）、JSON 导入导出工具化、跨设备同步或卸载保留数据的真机验收；fork 继承前缀在真实 store 上的端到端 append 未单独跑（合成层已覆盖，真类字段 `inheritedEventCount` 已核实存在）。
 - SQLite 与绑定 JSON 均未加密；scope 与来源撤权是逻辑授权检查，不替代操作系统文件 ACL。
 
 ### 本机包管理器说明

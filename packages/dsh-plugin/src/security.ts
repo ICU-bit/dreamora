@@ -8,6 +8,7 @@ const SECRET_PATTERNS: readonly { readonly label: string; readonly pattern: RegE
   { label: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
   { label: 'password-assignment', pattern: /(?:password|passwd)\s*[:=：＝]\s*['"]?[^\s'"]{4,}/iu },
   { label: 'password-assignment-zh', pattern: /(?:密码|口令)\s*[:=：＝]\s*\S{3,}/u },
+  { label: 'credential-assignment', pattern: /\b(?:api[_-]?key|apikey|secret[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?secret)\s*[:=：＝]\s*['"]?[^\s'"]{8,}/iu },
 ]
 
 /**
