@@ -32,6 +32,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -143,27 +144,63 @@ async function runParent() {
   delete childEnv.OPENAI_API_KEY;
   delete childEnv.ANTHROPIC_API_KEY;
 
-  const summary = { smokeRoot, runtimeProfiles: [], realHomeDiffs: [] };
+  // Pack a fresh plugin tarball (self-contained dist/index.js + zero runtime dependencies)
+  // for the official `dsh plugin` (`runPluginCommand`) add/remove scenario.
+  const pnpmCjs =
+    process.env.SMOKE_PNPM_CJS ||
+    (process.env.npm_execpath && process.env.npm_execpath.endsWith('pnpm.cjs')
+      ? process.env.npm_execpath
+      : path.join(os.tmpdir(), 'dreamora-pnpm10-js', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'));
+  assert.ok(existsSync(pnpmCjs), `pnpm.cjs not found at ${pnpmCjs} (set SMOKE_PNPM_CJS)`);
+  const packDir = path.join(smokeRoot, 'pack');
+  mkdirSync(packDir, { recursive: true });
+  const packRun = spawnSync(
+    process.execPath,
+    [
+      pnpmCjs,
+      '--config.manage-package-manager-versions=false',
+      '--config.package-manager-strict=false',
+      'pack',
+      '--pack-destination',
+      packDir,
+    ],
+    { cwd: PLUGIN_DIR, encoding: 'utf8', timeout: 120_000, env: childEnv },
+  );
+  if (packRun.status !== 0) {
+    throw new Error(`pnpm pack failed (status ${packRun.status}):\n${packRun.stdout}\n${packRun.stderr}`);
+  }
+  const tgzName = readdirSync(packDir).find((f) => f.endsWith('.tgz'));
+  assert.ok(tgzName, 'pnpm pack produced no .tgz tarball');
+  const tarballPath = path.join(packDir, tgzName);
+  console.log(`[smoke] packed plugin tarball: ${tgzName} (${statSync(tarballPath).size} bytes)`);
+
+  const summary = { smokeRoot, tarballName: tgzName, tarballBytes: statSync(tarballPath).size, runtimeProfiles: [], realHomeDiffs: [] };
   const modeErrors = [];
   try {
-    for (const mode of ['ws', 'bare', 'ws-reboot']) {
+    for (const mode of ['ws', 'bare', 'ws-reboot', 'install']) {
       const resultFile = path.join(smokeRoot, `result-${mode}.json`);
+      const modeDshHome = mode === 'install' ? path.join(smokeRoot, 'dsh-home-install') : dshHome;
+      const modeAgentsHome = mode === 'install' ? path.join(agentsHome, 'install') : agentsHome;
+      mkdirSync(modeDshHome, { recursive: true });
+      mkdirSync(modeAgentsHome, { recursive: true });
       const child = spawnSync(
         process.execPath,
         ['--disable-warning=ExperimentalWarning', SCRIPT_PATH, '--child', mode],
         {
           cwd: cwdDir,
           encoding: 'utf8',
-          timeout: 150_000,
+          timeout: mode === 'install' ? 240_000 : 150_000,
           env: {
             ...childEnv,
-            DSH_HOME: dshHome,
-            DSH_AGENTS_HOME: agentsHome,
+            DSH_HOME: modeDshHome,
+            DSH_AGENTS_HOME: modeAgentsHome,
             DSH_TELEMETRY_DISABLED: '1',
             DSH_TELEMETRY_MODE: 'DISABLED',
             SMOKE_ROOT: smokeRoot,
             SMOKE_PLUGIN_DIR: PLUGIN_DIR,
             SMOKE_INSTALL_ANCHOR: installAnchor,
+            SMOKE_PLUGIN_TARBALL: tarballPath,
+            SMOKE_PNPM_CJS: pnpmCjs,
             SMOKE_RESULT_FILE: resultFile,
           },
         },
@@ -230,8 +267,9 @@ async function runParent() {
     [],
     `Real ~/.dsh or ~/.agents metadata changed during smoke`,
   );
+  assert.ok(summary.runtimeProfiles.some((r) => r.mode === 'install' && r.ok), 'install scenario must pass');
   console.log(
-    `[SMOKE PASS] 2 isolated profiles (ws + bare) booted on real DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} + cross-process reboot verified; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
+    `[SMOKE PASS] isolated DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} verified: ws + bare profiles, cross-process reboot, and official dsh plugin add/remove lifecycle from packed tarball; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
   );
 }
 
@@ -279,10 +317,10 @@ async function runChild(mode) {
   };
 
   const watchdog = setTimeout(() => {
-    result.error = 'WATCHDOG_TIMEOUT_110S';
+    result.error = 'WATCHDOG_TIMEOUT';
     writeFileSync(resultFile, JSON.stringify(result, null, 2));
     process.exit(2);
-  }, 110_000);
+  }, mode === 'install' ? 200_000 : 110_000);
   watchdog.unref();
 
   let ctx = null;
@@ -363,6 +401,31 @@ async function runChild(mode) {
     result.runtimeVersion = getDshRuntimeVersion();
     assert.equal(result.runtimeVersion, '0.4.0-rc.1', `unexpected runtime version`);
     record('runtime version is 0.4.0-rc.1');
+
+    if (mode === 'install') {
+      await runInstallScenario({
+        smokeRoot,
+        dshHome,
+        agentsHome,
+        installAnchor,
+        rootRequire,
+        importOfficial,
+        importPeerOfAppBoot,
+        createUserMessage,
+        ToolCallId,
+        provideCmdline,
+        DSH_LAUNCH_ENVIRONMENT_KEY,
+        bootMod,
+        record,
+        warnings,
+      });
+      assert.equal(networkAttempts.length, 0, `in-process network attempts: ${JSON.stringify(networkAttempts)}`);
+      record('zero outbound network attempts during official dsh plugin add, two full boots, and remove');
+      result.ok = true;
+      writeFileSync(resultFile, JSON.stringify(result, null, 2), 'utf8');
+      clearTimeout(watchdog);
+      process.exit(0);
+    }
 
     // 4. Prepare isolated profile via official initProfile + linked plugin junction.
     const isBare = mode === 'bare';
@@ -912,10 +975,378 @@ async function runChild(mode) {
   process.exit(result.ok ? 0 : 1);
 }
 
+async function runInstallScenario(env) {
+  const {
+    smokeRoot,
+    dshHome,
+    agentsHome,
+    installAnchor,
+    rootRequire,
+    importOfficial,
+    importPeerOfAppBoot,
+    createUserMessage,
+    ToolCallId,
+    provideCmdline,
+    DSH_LAUNCH_ENVIRONMENT_KEY,
+    bootMod,
+    record,
+    warnings,
+  } = env;
+  const { boot, initProfile, loadProfile, createRuntimeResolution, readProfilePatches, auditStartupEntries, loadLayeredEnv, PluginPackages } = bootMod;
+  const opsUrl = pathToFileURL(rootRequire.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href;
+  const { runPluginCommand } = await import(opsUrl);
+
+  const tarballPath = process.env.SMOKE_PLUGIN_TARBALL;
+  const pnpmCjs = process.env.SMOKE_PNPM_CJS;
+  assert.ok(tarballPath && existsSync(tarballPath), 'SMOKE_PLUGIN_TARBALL missing');
+  assert.ok(pnpmCjs && existsSync(pnpmCjs), 'SMOKE_PNPM_CJS missing');
+
+  // 1. Build a completely isolated environment for grandchild pnpm processes:
+  //    - temp HOME / USERPROFILE / APPDATA / XDG_* / TEMP / TMP (nothing touches real user profile dirs)
+  //    - temp pnpm store & cache, temp .npmrc user/global configs, offline mode forced
+  //    - NODE_OPTIONS preload blocking TCP in EVERY node grandchild process
+  const envBase = path.join(smokeRoot, 'install-env');
+  const sub = (name) => {
+    const p = path.join(envBase, name);
+    mkdirSync(p, { recursive: true });
+    return p;
+  };
+  const tempHome = sub('home');
+  const tempAppData = sub('appdata');
+  const tempLocalAppData = sub('localappdata');
+  const tempTmp = sub('tmp');
+  const tempStore = sub('pnpm-store');
+  const tempCache = sub('npm-cache');
+  const emptyUserNpmrc = path.join(envBase, 'user.npmrc');
+  const emptyGlobalNpmrc = path.join(envBase, 'global.npmrc');
+  writeFileSync(emptyUserNpmrc, '', 'utf8');
+  writeFileSync(emptyGlobalNpmrc, '', 'utf8');
+
+  const netLogFile = path.join(envBase, 'grandchild-network-attempts.log');
+  const preloadPath = path.join(envBase, 'net-block-preload.cjs');
+  writeFileSync(
+    preloadPath,
+    `'use strict';
+const fs = require('node:fs');
+const net = require('node:net');
+const tls = require('node:tls');
+function isPipe(args) {
+  const a = args[0];
+  if (typeof a === 'string') return !/^\\d+$/.test(a);
+  if (a && typeof a === 'object' && typeof a.path === 'string') return true;
+  return false;
+}
+function hit(kind, detail) {
+  try {
+    fs.appendFileSync(process.env.SMOKE_NET_ATTEMPT_LOG, JSON.stringify({ kind, detail: String(detail).slice(0, 120), pid: process.pid }) + '\\n');
+  } catch {}
+}
+const origSockConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  if (isPipe(args)) return origSockConnect.apply(this, args);
+  hit('socket.connect', args[0]);
+  throw new Error('SMOKE_GRANDCHILD_TCP_BLOCKED');
+};
+const origTlsConnect = tls.connect;
+tls.connect = function (...args) {
+  if (isPipe(args)) return origTlsConnect.apply(this, args);
+  hit('tls.connect', args[0]);
+  throw new Error('SMOKE_GRANDCHILD_TLS_BLOCKED');
+};
+`,
+    'utf8',
+  );
+
+  const preloadForNodeOptions = preloadPath.replaceAll('\\', '/');
+  const nodeOptions = [
+    process.env.NODE_OPTIONS,
+    `--require ${preloadForNodeOptions}`,
+  ].filter(Boolean).join(' ');
+
+  const pnpmEnv = {
+    PATH: process.env.PATH ?? '',
+    Path: process.env.PATH ?? '',
+    PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD',
+    SystemRoot: process.env.SystemRoot ?? 'C:\\Windows',
+    SYSTEMROOT: process.env.SystemRoot ?? 'C:\\Windows',
+    windir: process.env.windir ?? process.env.WINDIR ?? 'C:\\Windows',
+    COMSPEC: process.env.COMSPEC ?? 'C:\\Windows\\System32\\cmd.exe',
+    TEMP: tempTmp,
+    TMP: tempTmp,
+    HOME: tempHome,
+    USERPROFILE: tempHome,
+    APPDATA: tempAppData,
+    LOCALAPPDATA: tempLocalAppData,
+    XDG_CONFIG_HOME: sub('xdg-config'),
+    XDG_CACHE_HOME: sub('xdg-cache'),
+    XDG_DATA_HOME: sub('xdg-data'),
+    DSH_HOME: dshHome,
+    DSH_AGENTS_HOME: agentsHome,
+    DSH_TELEMETRY_DISABLED: '1',
+    DSH_TELEMETRY_MODE: 'DISABLED',
+    NODE_OPTIONS: nodeOptions,
+    SMOKE_NET_ATTEMPT_LOG: netLogFile,
+    npm_config_userconfig: emptyUserNpmrc,
+    npm_config_globalconfig: emptyGlobalNpmrc,
+    npm_config_store_dir: tempStore,
+    npm_config_cache: tempCache,
+    npm_config_registry: 'https://registry.npmmirror.com',
+    npm_config_offline: 'true',
+    npm_config_ignore_scripts: 'true',
+    npm_config_reporter: 'append-only',
+    npm_config_update_notifier: 'false',
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_auto_install_peers: 'false',
+    npm_config_package_manager_strict: 'false',
+    npm_config_manage_package_manager_versions: 'false',
+  };
+
+  const installProfileName = 'dreamora-smoke-install';
+  const installProfileDir = path.join(dshHome, 'profiles', installProfileName);
+  const dbDir = path.join(smokeRoot, 'db-install');
+  mkdirSync(dbDir, { recursive: true });
+  const dbFile = path.join(dbDir, 'dreamora.sqlite');
+
+  initProfile(installProfileDir, ['@deepseek-ai/dsh-base']);
+  assert.ok(
+    !existsSync(path.join(installProfileDir, 'node_modules', '@dreamora', 'dsh-plugin')),
+    'install profile must start without a manual plugin junction/link',
+  );
+
+  writeFileSync(
+    path.join(installProfileDir, 'cordis.patch.yml'),
+    JSON.stringify(
+      [
+        {
+          id: 'dreamora',
+          config: { databasePath: dbFile, maxBodyChars: 1000, enableProjectScope: true },
+        },
+      ],
+      null,
+      2,
+    ),
+    'utf8',
+  );
+
+  const overlayRows = [
+    { id: 'session-title-llm', disabled: true },
+    { id: 'auxiliary-model-session-title', disabled: true },
+    { id: 'auxiliary-model-timeline-report', disabled: true },
+    { id: 'auxiliary-model-translation', disabled: true },
+    { id: 'auxiliary-model-auto-review', disabled: true },
+    { id: 'session-telemetry-otel', disabled: true },
+    { id: 'hmr', disabled: true },
+    { id: 'tool-web', disabled: true },
+    { id: 'tool-subagent', disabled: true },
+    { id: 'tool-subagent-fork', disabled: true },
+    { id: 'tool-plugin-manager', disabled: true },
+    { insert: [{ id: 'workspace', name: '@deepseek-ai/dsh-workspace' }] },
+  ];
+  const overlayPath = path.join(smokeRoot, 'overlay-install.yml');
+  writeFileSync(overlayPath, JSON.stringify(overlayRows, null, 2), 'utf8');
+  record('install scenario initialized clean isolated profile (dsh-base only, no manual junction, all pnpm state under temp smokeRoot)');
+
+  const pmContext = {
+    profile: installProfileName,
+    dir: installProfileDir,
+    installAnchor,
+    cwd: smokeRoot,
+  };
+  function makePmOptions() {
+    return {
+      execution: 'service',
+      outputBytes: 65536,
+      lockWaitMs: 120_000,
+      lookupTimeoutMs: 120_000,
+      idleTimeoutMs: 90_000,
+      command: process.execPath,
+      args: [
+        pnpmCjs,
+        '--config.manage-package-manager-versions=false',
+        '--config.package-manager-strict=false',
+        '--config.auto-install-peers=false',
+      ],
+      env: pnpmEnv,
+      onOutput: () => {},
+    };
+  }
+
+  // 2. Official `dsh plugin add <tarball>` (same runPluginCommand used by dsh/src/plugin.ts).
+  const addRes = await runPluginCommand(
+    pmContext,
+    ['add', tarballPath],
+    makePmOptions(),
+  );
+  assert.equal(addRes.exitCode, 0, `dsh plugin add failed (exit ${addRes.exitCode}):\n${addRes.output}\nlog: ${addRes.logPath}`);
+
+  const afterAddPkg = JSON.parse(readFileSync(path.join(installProfileDir, 'package.json'), 'utf8'));
+  assert.equal(typeof afterAddPkg.dependencies?.['@dreamora/dsh-plugin'], 'string', 'package.json dependencies must list @dreamora/dsh-plugin');
+  assert.ok(
+    afterAddPkg.dsh?.profile?.bundles?.includes('@dreamora/dsh-plugin'),
+    `official reconcile must auto-activate bundle into dsh.profile.bundles: ${JSON.stringify(afterAddPkg.dsh)}`,
+  );
+  record('official dsh plugin add installed tarball and auto-activated @dreamora/dsh-plugin in dsh.profile.bundles', {
+    dependencySpec: afterAddPkg.dependencies['@dreamora/dsh-plugin'],
+    bundles: afterAddPkg.dsh.profile.bundles,
+  });
+
+  const installedPkgDir = path.join(installProfileDir, 'node_modules', '@dreamora', 'dsh-plugin');
+  const installedPkg = JSON.parse(readFileSync(path.join(installedPkgDir, 'package.json'), 'utf8'));
+  assert.equal(Object.keys(installedPkg.dependencies ?? {}).length, 0, 'installed plugin must have zero runtime dependencies');
+  assert.ok(!existsSync(path.join(installedPkgDir, 'node_modules', '@dreamora', 'core')), '@dreamora/core must NOT be installed separately (bundled)');
+  const installedReal = path.resolve(realpathSync(installedPkgDir));
+  assert.ok(installedReal.startsWith(path.resolve(smokeRoot)), `installed plugin must physically live inside temp smokeRoot: ${installedReal}`);
+  assert.notEqual(installedReal, path.resolve(process.env.SMOKE_PLUGIN_DIR), 'installed plugin must not be repo junction');
+  record('tarball-installed plugin has 0 runtime dependencies, bundles Core internally, and physically lives in temp profile (not repo link)', { installedReal });
+
+  // 3. Boot helper for the tarball-installed / removed states.
+  async function bootAndVerify(expectPlugin) {
+    const profile = loadProfile('dsh', installProfileName, installAnchor, dshHome, { userLayer: true });
+    assert.deepEqual(profile.skippedBundles, [], `skippedBundles: ${JSON.stringify(profile.skippedBundles)}`);
+    const expectedLayers = expectPlugin
+      ? ['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']
+      : ['@deepseek-ai/dsh-base'];
+    assert.deepEqual(profile.layers.map((l) => l.packageName), expectedLayers);
+
+    const resolution = await createRuntimeResolution({ installAnchor, profile, home: dshHome });
+    const rootConfigPath = path.join(profile.dir, 'cordis.yml');
+    writeFileSync(rootConfigPath, '[]\n', 'utf8');
+    const profileContext = {
+      name: installProfileName,
+      runtimeVersion: '0.4.0-rc.1',
+      dir: profile.dir,
+      patchPath: profile.patchPath,
+      installAnchor,
+      startedBundles: profile.layers.map((l) => l.packageName),
+      cwd: smokeRoot,
+      home: dshHome,
+      overlayPaths: [overlayPath],
+      telemetryDisabledEnv: '1',
+      telemetryModeEnv: 'DISABLED',
+    };
+    const patches = readProfilePatches('dsh', profileContext, profile, (msg) => warnings.push(String(msg)));
+    const envSnapshot = loadLayeredEnv('dsh', smokeRoot, (line) => warnings.push(line));
+
+    let bCtx = null;
+    try {
+      bCtx = await boot('dsh', rootConfigPath, patches, async (hostCtx) => {
+        hostCtx.provide('profileContext', profileContext);
+        hostCtx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, envSnapshot);
+        await hostCtx.plugin(PluginPackages, { resolution });
+        provideCmdline(hostCtx, {
+          args: ['--profile', installProfileName],
+          exit: () => {},
+          ready: { onReady: () => () => {} },
+        });
+      });
+      await bCtx.get('loader')?.await();
+      await auditStartupEntries(bCtx, 'dsh');
+      const toolsSvc = bCtx.get('tools');
+      const names = toolsSvc.getAll().map((t) => t.name);
+      const dreamoraNames = names.filter((n) => n.startsWith('dreamora'));
+
+      if (!expectPlugin) {
+        assert.deepEqual(dreamoraNames, [], 'after remove, zero dreamora tools may remain');
+        return 'clean-after-remove';
+      }
+
+      for (const n of DREAMORA_TOOLS) assert.ok(dreamoraNames.includes(n), `installed bundle missing tool ${n}`);
+      assert.ok(existsSync(dbFile), 'configured DB file must be created by tarball-installed plugin');
+      assert.ok(statSync(dbFile).size > 0, 'SQLite DB non-empty');
+
+      // Verify bundled code works and our secret filter is present inside the tarball bundle.
+      let seq = 0;
+      const callTool = async (agent, name, args) => {
+        seq += 1;
+        const batch = await toolsSvc.execute({
+          calls: [{ type: 'tool-call', id: ToolCallId(`install-${seq}`), name, arguments: JSON.stringify(args) }],
+          signal: new AbortController().signal,
+          agent,
+        });
+        const first = batch.results[0];
+        assert.ok(first);
+        assert.equal(first.result.isError, false, JSON.stringify(first.result));
+        return first.result.value;
+      };
+
+      const wsRegistry = bCtx.get('workspaceRegistry');
+      const agentsReg = bCtx.get('agents');
+      const wsDir = realpathSync(mkdtempSync(path.join(smokeRoot, 'install-ws-')));
+      const ws = await wsRegistry.create(wsDir, 'install-smoke-ws');
+      const handle = await agentsReg.create({ meta: { cwd: wsDir } });
+      try {
+        await ws.attachSession(String(handle.agent.session.id));
+        const saved = await callTool(handle.agent, 'dreamora_save', { body: 'tarball 安装后的工作区记忆写入验收', tags: ['install'] });
+        assert.equal(saved.ok, true, JSON.stringify(saved));
+        const found = await callTool(handle.agent, 'dreamora_search', { query: 'tarball 安装后' });
+        assert.equal(found.ok, true);
+        assert.ok(found.memories.some((m) => m.memoryId === saved.memoryId), 'saved memory searchable from tarball-installed plugin');
+
+        const secret = await callTool(handle.agent, 'dreamora_save', { body: 'api_key = sk-abcdef1234567890' });
+        assert.equal(secret.ok, false, 'credential assignment must be rejected inside tarball bundle');
+        assert.equal(secret.code, 'SENSITIVE_CONTENT');
+
+        const subHandle = await agentsReg.create({ meta: { origin: 'subagent', cwd: wsDir } });
+        try {
+          const subNames = toolsSvc.getAll(subHandle.agent).map((t) => t.name);
+          for (const n of DREAMORA_TOOLS) assert.ok(!subNames.includes(n), `subagent must not see ${n}`);
+        } finally {
+          await subHandle.dispose();
+        }
+      } finally {
+        await handle.dispose();
+      }
+      return 'plugin-active-and-functional';
+    } finally {
+      if (bCtx !== null) {
+        await Promise.race([
+          (async () => {
+            const rf = bCtx.fiber ?? bCtx.root?.fiber;
+            if (rf) await rf.dispose();
+          })(),
+          sleep(15_000),
+        ]);
+      }
+    }
+  }
+
+  const activeOutcome = await bootAndVerify(true);
+  assert.equal(activeOutcome, 'plugin-active-and-functional');
+  record('boot from tarball-installed package (no repo junction): all 5 tools ACTIVE, workspace save/search works, secret filter enforced, subagent masked');
+
+  // 4. Official `dsh plugin remove`.
+  const removeRes = await runPluginCommand(
+    pmContext,
+    ['remove', '@dreamora/dsh-plugin'],
+    makePmOptions(),
+  );
+  assert.equal(removeRes.exitCode, 0, `dsh plugin remove failed (exit ${removeRes.exitCode}):\n${removeRes.output}\nlog: ${removeRes.logPath}`);
+
+  const afterRemovePkg = JSON.parse(readFileSync(path.join(installProfileDir, 'package.json'), 'utf8'));
+  assert.equal(afterRemovePkg.dependencies?.['@dreamora/dsh-plugin'], undefined, 'remove must drop dependency from package.json');
+  assert.ok(!(afterRemovePkg.dsh?.profile?.bundles ?? []).includes('@dreamora/dsh-plugin'), 'remove must deactivate bundle in dsh.profile.bundles');
+  assert.deepEqual(afterRemovePkg.dsh?.profile?.bundles ?? [], ['@deepseek-ai/dsh-base']);
+  record('official dsh plugin remove removed package.json dependency and deactivated bundle from dsh.profile.bundles');
+
+  const removedOutcome = await bootAndVerify(false);
+  assert.equal(removedOutcome, 'clean-after-remove');
+  assert.ok(existsSync(dbFile) && statSync(dbFile).size > 0, 'existing SQLite DB must be retained (not deleted) after plugin uninstall');
+  record('after official remove, profile boots cleanly with only dsh-base and zero dreamora_* tools; existing memory DB retained on disk');
+
+  // 5. Cross-process network verification for pnpm grandchildren.
+  const netLines = existsSync(netLogFile)
+    ? readFileSync(netLogFile, 'utf8').split(/\r?\n/).filter(Boolean)
+    : [];
+  assert.deepEqual(netLines, [], `grandchild network attempts detected: ${netLines.slice(0, 5).join('\n')}`);
+  assert.ok(existsSync(tempStore), 'pnpm store used inside isolated temp store dir');
+  record('pnpm grandchildren (add + remove) attempted 0 TCP connections (preload net block verified 0 hits, --offline + temp store/cache/config used)');
+}
+
 const argv = process.argv.slice(2);
 if (argv[0] === '--child') {
   const mode = argv[1] ?? '';
-  if (mode !== 'ws' && mode !== 'bare' && mode !== 'ws-reboot') throw new Error(`unknown child mode: ${mode}`);
+  if (mode !== 'ws' && mode !== 'bare' && mode !== 'ws-reboot' && mode !== 'install') throw new Error(`unknown child mode: ${mode}`);
   await runChild(mode);
 } else {
   await runParent();

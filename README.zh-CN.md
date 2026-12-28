@@ -14,7 +14,7 @@ AI 对话会结束，但项目决策、工作偏好和经验教训不该在下�
 
 Dreamora 计划作为 DSH 原生插件与独立的记忆核心交付。目标是让智能体跨会话获得相关上下文，同时守住项目边界，让更正持续生效，并让用户掌握哪些数据会离开自己的电脑。
 
-**设计已获批，基础核心实现已启动；尚未发布，也不是完整可安装产品。** 当前仓库包含 Node 26 SQLite 核心与私有 DSH 适配包（`packages/dsh-plugin`），适配层已通过本地合成测试和真实 DSH `0.4.0-rc.1` 隔离 profile 冒烟（`pnpm run smoke:dsh`，不调模型）。尚未安装到用户真实 profile，模型驱动的会话接入、完整 alpha.1 和公开稳定 API 均未完成；设计链接仍主要描述拟定行为和验收目标。
+**设计已获批，基础核心实现已启动；尚未发布，也不是完整可安装产品。** 当前仓库包含 Node 26 SQLite 核心与私有 DSH 适配包（`packages/dsh-plugin`），适配层已通过本地合成测试和真实 DSH `0.4.0-rc.1` 隔离冒烟（`pnpm run smoke:dsh`，不调模型），其中包括在临时 profile 里用官方 `dsh plugin` 底层安装器（`runPluginCommand`）对打包 tarball 离线完成安装与卸载验收。适配器用 `tsdown` 将 `@dreamora/core` 内联打包（零运行时依赖、不携带 `workspace:*`）。尚未安装到用户真实 profile，模型驱动的会话接入、完整 alpha.1 和公开稳定 API 均未完成；设计链接仍主要描述拟定行为和验收目标。
 
 ## v0.1.0 希望交付什么
 

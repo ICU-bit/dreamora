@@ -2,7 +2,7 @@
   "name": "@dreamora/dsh-plugin",
   "version": "0.0.0-development",
   "private": true,
-  "description": "Experimental DSH host adapter for Dreamora Core. Development only; real-profile loading is not verified yet.",
+  "description": "DSH host adapter for Dreamora Core (development preview; bundles @dreamora/core into dist/index.js).",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,12 +29,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --emitDeclarationOnly && tsdown",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
     "test": "node --test \"test/*.test.mjs\""
-  },
-  "dependencies": {
-    "@dreamora/core": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
@@ -46,8 +43,20 @@
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
     "@deepseek-ai/dsh-workspace": "0.4.0-rc.1"
   },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/schemastery": { "optional": true },
+    "@deepseek-ai/dsh-agent": { "optional": true },
+    "@deepseek-ai/dsh-llm": { "optional": true },
+    "@deepseek-ai/dsh-session": { "optional": true },
+    "@deepseek-ai/dsh-session-query": { "optional": true },
+    "@deepseek-ai/dsh-tools": { "optional": true },
+    "@deepseek-ai/dsh-workspace": { "optional": true }
+  },
   "devDependencies": {
+    "@dreamora/core": "workspace:*",
     "@types/node": "26.6.12",
+    "tsdown": "0.23.13",
     "typescript": "7.1.2",
     "@deepseek-ai/cordis": "4.3.0",
     "@deepseek-ai/schemastery": "3.21.0",

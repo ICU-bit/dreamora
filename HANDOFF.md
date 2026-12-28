@@ -1,8 +1,8 @@
-# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离 profile 冒烟全过）
+# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离冒烟 + 打包 tarball 官方安装/卸载验收全过）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
-**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根（含真实 `WorkspaceRegistry`、真实 `sessionQuery`、跨进程重启）的零模型、零网络外发冒烟。未 push；未写入用户真实 `~/.dsh` / `~/.agents`。**
+**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试（单测直接跑 tsdown 打包后的单文件 `dist/index.js`）与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根冒烟（含真实 `WorkspaceRegistry`、跨进程重启）以及官方 `dsh plugin` 底层安装器 `runPluginCommand` 对打包 tarball 的离线 `add` → 自动登记 `dsh.profile.bundles` → `boot` 功能验收 → `remove` → 重启确认卸载干净且 SQLite 数据保留的全链路验收。适配器已用 `tsdown` 把私有 `@dreamora/core` 内联进单文件 `dist/index.js`，运行时零 `dependencies`、不含任何 `workspace:*` 安装期依赖。未 push；未写入用户真实 `~/.dsh` / `~/.agents`。**
 
 **下次从这里开始（按顺序读）：**
 1. 本文档本节（最新状态 + 环境复现 + 坑表 + 真机冒烟结果与剩余边界）。
@@ -17,7 +17,13 @@
   2. **`9dc4739`** `feat: add synthetic-verified DSH host adapter package`（新增 `packages/dsh-plugin` 源码 9 个 `.ts` + 4 个 `.mjs` 测试 + 配置与 `cordis.patch.yml` 等）。
   3. **`4d13ace`** `docs: record adapter handoff, environment guide, and per-commit HANDOFF rule`（写入“每次本地提交必须同步更新 HANDOFF.md”规则）。
   4. **`7c3e412`** `fix: make workspace and session query services optional in adapter`（硬 `inject` 改为 `['tools']`，`workspaceRegistry`/`sessionQuery` 经 `ctx.get` 动态解析；新增第 3 个集成测试覆盖缺服务激活/fail-closed/热挂载恢复；适配器 14 项测试）。
-  5. **本交接文档所在最新提交** `test: add real isolated DSH profile smoke and tighten credential filter`：新增 `scripts/smoke-dsh-profile.mjs` 与根脚本 `smoke:dsh`；在真机冒烟中发现并修复 `security.ts` 漏拦 `api_key = ...`/`access_token = ...` 通用密钥赋值的问题（新增 `credential-assignment` 正则与正负例单测、规则采集拒写验证）；同步双语 README、`development.md`、`dsh-adapter.md` 与 `CHANGELOG.md`。
+  5. **`597a0a2`** `test: add real isolated DSH profile smoke and tighten credential filter`：新增 `scripts/smoke-dsh-profile.mjs` 与根脚本 `smoke:dsh`；修复 `security.ts` 漏拦通用密钥赋值的问题（新增 `credential-assignment` 正则与正负例单测、规则采集拒写验证）；同步双语 README、`development.md`、`dsh-adapter.md` 与 `CHANGELOG.md`。
+  6. **本交接文档所在最新提交** `build: bundle core inline with tsdown and verify official dsh plugin install/remove`（用 `git log -1 --oneline -- HANDOFF.md` 查实际短 hash）：
+     - 参考 GitHub 成熟社区插件 `kenz1117/dsh-engram`（91 星，用 `tsdown` 打包 + 内联私有引擎 + `@deepseek-ai/*` peer 标 `optional` + `packageManager: pnpm@10.15.0`）和 `STARDUSTLC666/dsh-dream`（依赖已发布到 npm 的外部包，不适合我们未发布的私有 Core），选用 **`tsdown@0.23.13`** 内联打包方案（未造轮子）。
+     - 新增 `packages/dsh-plugin/tsdown.config.mjs`；`packages/dsh-plugin/package.json`：`build` 改为 `tsc -p tsconfig.json --emitDeclarationOnly && tsdown`；`@dreamora/core` 从 `dependencies`（`workspace:*`）移到 `devDependencies`，**删除运行时 `dependencies` 字段**；新增 `peerDependenciesMeta` 把 8 个 peer 全标 `optional: true`；修正过时的 `description`；`devDependencies` 精确添加 `"tsdown": "0.23.13"`（`pnpm-lock.yaml` 已同步）。
+     - `scripts/smoke-dsh-profile.mjs`：父进程新增先在 `packages/dsh-plugin` 目录 `pnpm pack` 出自包含 tarball；子进程循环新增第 4 模式 **`install`**（独立 `dsh-home-install`），调官方 `runPluginCommand` 离线完成 tarball 安装/自动激活 bundle/加载验收/卸载/卸载后启动与 DB 保留验收，并对 pnpm 孙进程用 `NODE_OPTIONS` preload 拦截 TCP。
+     - 适配器 4 个测试文件原本就只 import `../dist/index.js`，现在该文件是 tsdown 单文件 bundle，因此 14 项适配器单测直接验证打包产物。
+     - 同步 `docs/zh-CN/dsh-adapter.md`、`docs/en/dsh-adapter.md`、`docs/zh-CN/development.md`、`docs/en/development.md`、`README.md`、`README.zh-CN.md`、`CHANGELOG.md`。
 - 接手先跑 `git status -sb` 与 `git log --oneline -6`。所有提交只本地、不 push；推送必须用户明确授权。
 
 ### 2. 本机环境与可复现构建命令（重要，别用默认 PATH 里的 pnpm 12）
@@ -50,8 +56,13 @@
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false test
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false run smoke:dsh
   ```
-  最后一次实测（本次交接提交前）：`typecheck` exit 0；Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**；适配器 **14 项全过（0 失败 0 跳过）**；`smoke:dsh` exit 0（`ws` 25 项检查、`bare` 11 项检查、`ws-reboot` 跨进程重启持久化全过，3 次启动均约 4 秒，网络尝试均为 0，真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异）。
-- 包依赖注意：`autoInstallPeers` 已统一关闭（`pnpm-lock.yaml` 里 `settings.autoInstallPeers: false`）。`packages/dsh-plugin` 所有需要的 peer 依赖都以精确 `0.4.0-rc.1` 显式写在 `devDependencies`（最后一级补链为 `dsh-compaction` → `dsh-commands` → `dsh-attachment`）。改依赖安装时**务必带 `--config.auto-install-peers=false`**，否则会拉入多版本内部包混装。`package.json` 的 `engines.dsh` 声明为 `>=0.4.0-rc.1 <0.5.0`。
+  最后一次实测（本次交接提交前）：`typecheck` exit 0；Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**；适配器 **14 项全过（0 失败 0 跳过，直接跑打包后的 `dist/index.js`）**；`smoke:dsh` exit 0（父进程先打出 **63,550 字节** tarball；4 个子进程场景全过：`ws` 25 项检查/24 工具、`bare` 11 项/29 工具、`ws-reboot` 10 项/跨进程持久化与来源逐字回读、`install` 9 项/官方 `runPluginCommand` 离线安装卸载全链路；前三者 boot 约 3.4–3.5 秒，网络尝试均为 0，pnpm 孙进程 preload TCP 拦截 0 命中，真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异，临时目录自动清理）。
+- 包依赖与打包注意：`autoInstallPeers` 已统一关闭（`pnpm-lock.yaml` 里 `settings.autoInstallPeers: false`）。`packages/dsh-plugin` 所有编译期 peer 依赖以精确 `0.4.0-rc.1` 显式写在 `devDependencies`（另含 `@dreamora/core: workspace:*` 与 `tsdown: 0.23.13`），构建时全部内联或外置，**安装产物没有任何运行时 `dependencies`**。改依赖安装时**务必带 `--config.auto-install-peers=false`**。`package.json` 的 `engines.dsh` 声明为 `>=0.4.0-rc.1 <0.5.0`。
+- 手动打包命令（如需单独打出 `.tgz` 安装测试）：在 `packages/dsh-plugin` 目录执行（**不要在仓库根目录 pack**，根包名是 `dreamora` 会把整个 monorepo 打进去）：
+  ```powershell
+  Set-Location -LiteralPath 'F:\如我所梦\packages\dsh-plugin'
+  & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false --config.package-manager-strict=false pack --pack-destination $env:TEMP
+  ```
 
 ### 3. 已踩过的坑与规避（接手勿再踩）
 
@@ -78,6 +89,19 @@
    - **模块互操作**：`createRequire` 解析 `@deepseek-ai/cordis` 拿到 `lib/index.js`，其中只导出 `Fiber` 类（没有顶层 `FiberState` 导出）；判断插件条目 ACTIVE 最稳的办法是比较 `entry.fiber.state` 与全体活跃插件 fiber state 众数（实测 ACTIVE = `2`）。子进程 import 官方包统一用 `pathToFileURL(rootRequire.resolve(pkg)).href` 从 DSH 安装锚点解析，保证加载的是宿主同一份包。
    - **真实 `session/event` 与 Agent 契约已核实**：`session/event` 回调参数为 `(session, event)` 且按 `carrier = scopeTarget(session, ...)` 作用域派发（必须用 `{ global: true }` 才能跨会话收到，官方 `dsh-api-session-controller` 同做法）；`session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }), { surfaceOp: 'append' })` 返回单个 event 对象（`.seq`）；`Session.inheritedEventCount` 属性真实存在；`ReactLoopAgent` 就是 `createScope(loopCtx, this)` 故 `scopeOf(agent.ctx) === agent`。
    - **来源撤权与持久化真机行为（非缺陷，符合设计）**：跨工作区读来源返回 `NOT_FOUND`（不泄露记忆是否存在）；真实 `detachSession(源会话)` 立即 `SOURCE_REVOKED`、重新 `attachSession` 立即恢复；销毁 live Agent 句柄后及跨进程重启后，`sessionQuery.readEvent` 在默认 `openAt: 'never'` 下仍能从持久化会话数据读回逐字原文（已实测 `matchesOriginalText: true`）。
+5. **打包（tsdown）与官方 `dsh plugin` 安装器踩坑（本次新踩，均已解决）**：
+   - **私有 `workspace:*` 依赖阻塞外部安装**：原 `dependencies: { "@dreamora/core": "workspace:*" }` 只在 monorepo 内有效；`@dreamora/core` 私有且未发布 npm，外部 profile `pnpm add` 无法解析。解法是把 Core **内联打包**进 `dist/index.js`（Core 本身零外部依赖，纯 Node 内置模块），`@dreamora/core` 放 `devDependencies` 仅供构建解析，运行时 `dependencies` 清空。
+   - **tsdown v0.23 三个默认/弃用差异**：①`platform: 'node'` 下 `fixedExtension` 默认 `true` 会输出 `dist/index.mjs`（覆盖不到 `package.json` `main` 指向的 `dist/index.js`），必须设 `fixedExtension: false`（`package.json` `type: module` 时输出 `.js`）。②`external` / `noExternal` 已弃用，改用 `deps.neverBundle` / `deps.alwaysBundle`（tsdown 默认打包 `devDependencies`、外置 `dependencies`/`peerDependencies`；我们还加了 `deps.onlyImport: [/^@deepseek-ai\//]` 让构建在产物引用非宿主包时直接报错，这是最有效的硬护栏）。③`deps.onlyBundle` 对经 workspace 链接到 `packages/core`（真实路径不在 `node_modules` 下）的包会提示“not used in the bundle”，不必加 `onlyBundle`。另外 `build` 让 `tsc` 用 `--emitDeclarationOnly` 只产 `.d.ts`、tsdown `clean: false, dts: false` 只产 `dist/index.js` + `.map`，这样 `dist/` 里不会残留旧的 `config.js` 等零散 JS 文件，也不会残留 `.mjs`。
+   - **`.d.ts` 纯类型引用说明**：`dist/*.d.ts` 中仍有 `import ... from '@dreamora/core'`（`MemoryStore`/`Scope` 等纯类型），DSH loader 只读 `.js` 不读 `.d.ts`，运行时与安装完全无影响（已在隔离 tarball 安装验收证实）；若未来公开发布给外部 TS 项目用，可再改 `tsdown` `dts` 内联声明。
+   - **`pnpm pack` 工作目录**：根 `package.json` 的 `name` 是 `dreamora`，在仓库根跑 `pnpm pack` 会打出含整个 monorepo 的包；必须在 `packages/dsh-plugin` 下（或 `--filter @dreamora/dsh-plugin`）执行 `pack --pack-destination <dir>`。
+   - **官方 `dsh plugin` 架构**：`dsh/src/plugin.ts` 的 `runPlugin` 处理 `allow-version`/`revoke-version`/`version-exemptions` 后，把其余参数原样交给 `@deepseek-ai/dsh-plugin-manager/operations` 的 `runPluginCommand(context, args, options)`（`context` 含 `{ profile, dir, installAnchor, cwd }`）。`runPluginCommand` 内部 `initProfile`（若缺 `package.json`）并加文件锁后调 `runProfilePnpm`：
+     - 官方 profile `initProfile` 写出的 `pnpm-workspace.yaml` 自带 **`nodeLinker: hoisted` 和 `autoInstallPeers: false`**。
+     - 调 pnpm 用 `execa(options.command ?? 'pnpm', [...options.args, ...args.map(a => anchorPathSpec(a, context.cwd))], { cwd: dir, env, ... })`——因此本机可以设 `options.command = process.execPath`、`options.args = [pnpmCjs, '--config.manage-package-manager-versions=false', '--config.package-manager-strict=false', '--config.auto-install-peers=false']` **直接指定纯 JS pnpm 10，完全绕开 PATH 上的坏 pnpm 12**（无需绕过官方安装器！）。
+     - `options.execution: 'service'` 会捕获 stdout/stderr 到 `result.output`、支持 `idleTimeoutMs` 静默超时杀进程树、`killDescendants` 终止子进程组；`options.env` 合并在 `scrubbedParentEnv()` 之后（`{...scrubbedParentEnv(), ...options.env}`），显式传的 env 必定生效。
+     - 安装前 preflight 与安装后兼容性检查（含 `engines.dsh` 与 `bundleComponentManifests`、`dsh.bundle.patch` 可加载性）不过会**自动恢复 `package.json`/`pnpm-lock.yaml` 并重新 install 回滚**；通过后若 `activateNewBundles !== false`（默认 `true`）会调 `reconcile` **自动把新装的含 `dsh.bundle` 包写进 `dsh.profile.bundles`**，`remove` 后也会自动从 `bundles` 移除。`options.expected = { name, version }` 可额外指定精确包版本校验（`dsh plugin` CLI 本身不传 `expected`，靠默认 reconcile）。
+   - **pnpm 10 子命令 flag 差异**：`pnpm add <pkg> --offline --ignore-scripts` 合法，但 **`pnpm remove` 不接受 `--offline`、`--ignore-scripts`、`--reporter` CLI flag**（报 `ERROR Unknown options`）。跨子命令通用配置一律放进 `options.env` 的 `npm_config_offline: 'true'`、`npm_config_ignore_scripts: 'true'`、`npm_config_reporter: 'append-only'`。
+   - **Windows `NODE_OPTIONS` 吃反斜杠**：`NODE_OPTIONS=--require "C:\Users\..."` 会被 Node 的 options 解析器把 `\` 当转义符去掉（报 `Cannot find module 'C:Usersnomore...'`）。必须先 `preloadPath.replaceAll('\\', '/')` 转成 `C:/Users/...` 再拼进 `NODE_OPTIONS`。
+   - **孙进程彻底断网与零真实 home 污染**：除了当前子进程 patch `net`/`http`/`https`/`fetch`，给 `pnpm` 孙进程环境设 `NODE_OPTIONS = --require <纯 CJS preload>`（preload 内 `require('node:net')` patch `net.Socket.prototype.connect` 与 `tls.connect`，非命名管道立即写 `SMOKE_NET_ATTEMPT_LOG` 文件并抛错，最终断言日志文件为 0 行）。同时孙进程 env 里把 `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`XDG_DATA_HOME`/`TEMP`/`TMP`/`npm_config_userconfig`/`npm_config_globalconfig`/`npm_config_store_dir`/`npm_config_cache` **全部指向 `smokeRoot` 内路径**，确保 pnpm 不读真实 `~/.npmrc`、不写真实 pnpm store/cache。
 
 ### 4. 适配层当前契约速览（与 `docs/zh-CN/dsh-adapter.md` 一致）
 
@@ -97,30 +121,31 @@
 - **官方隔离环境变量**（`@deepseek-ai/dsh-home-paths`）：`DSH_HOME`（覆盖 `~/.dsh`）和 `DSH_AGENTS_HOME`（覆盖 `~/.agents`）。任何隔离冒烟必须**同时**把这两个环境变量指向全新的临时目录，并设 `DSH_TELEMETRY_DISABLED=1`（非空即关闭 OTel 上报；也建议在 overlay 里把 `session-telemetry-otel` 行设为 `disabled: true`）。测试前后对比真实 `~/.dsh` 与 `~/.agents` 的文件元数据（路径+大小+mtime，**不读会话正文**）确认零改动。
 - **官方 profile 机制**（读自全局 DSH `src/args.ts`、`src/plugin.ts`、`src/profile-boot.ts`）：
   - 配置组合顺序：profile `package.json` 的 `dsh.profile.bundles` 各包的 `dsh.bundle.patch` → profile 目录 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch` overlays → telemetry 开关。`prepareProfile` 会往 profile 目录写空根 `cordis.yml`（所以 `--dump-config` 虽“不挂载插件”，也必须在隔离 `DSH_HOME` 下跑！）。
-  - `dsh plugin --profile <name> add <pkg>` 只是向 `$DSH_HOME/profiles/<name>` 里的 `pnpm` 转发参数（会触发本机有问题的 pnpm 12，或需把纯 JS pnpm 10 放进 PATH）。隔离冒烟可以**绕过 `dsh plugin` 子命令**，直接用 `DSH_HOME` 隔离 + 官方 `@deepseek-ai/dsh-app-boot` 的 `boot` / patch 机制挂载。
+  - `dsh plugin --profile <name> add <pkg>` 底层是 `runPluginCommand` → `runProfilePnpm`（向 profile 目录跑 `pnpm`，参数经 `options.command`/`options.args` 可指定成 `node pnpm.cjs ...` 绕开本机坏 pnpm 12）。**隔离环境 `runPluginCommand` 已在本次第 6 笔提交验证通过**（见第 3 节坑表第 5 组与第 6 节），不必再绕过官方安装器；剩下未做的是把包装进用户真实 `~/.dsh`（需用户拍板）。
 - **重要发现（已在最新提交修正）：`workspaceRegistry` 不在 `dsh-base` 里，且硬 inject 会卡死无 workspace 的 profile！**
   - `dsh-base` 的 patch 里有 `tools`（`dsh-tools`）、`tool-registry-native`、`system-prompt`、`agent`（`dsh-agent`）、`agent-loop`、`session-query-sqlite`（提供 `sessionQuery`，默认 `path: ':memory:'`、`openAt: never`），**但没有 `workspaceRegistry`**。
   - `workspaceRegistry`（默认导出 `WorkspaceRegistry` Service 类）由 **`dsh-web-app`（以及 `dsh-sdk-app` 相关层）** 的 `- id: workspace / name: '@deepseek-ai/dsh-workspace'` 挂载。
   - 因此若插件写死 `inject = ['tools', 'workspaceRegistry', 'sessionQuery']`，在不带 workspace 的 profile（如 `headless`、裸 `base`）里会**永远卡在 fiber 等待注入、静默不启动**。修正方向：硬 `inject` 只保留 `['tools']`，在 `apply`/回调中通过 `ctx.get('workspaceRegistry')` 和 `ctx.get('sessionQuery')` 动态取服务并做 fail-closed 包装（缺 `workspaceRegistry` 时 scope 操作返回 `SCOPE_UNAVAILABLE`；缺 `sessionQuery` 时 `dreamora_source` 返回拒绝但基础增删查仍可用）。
-- 其他后续可考虑参考的社区实现（仅参考机制，勿直接引入依赖）：`Phant0Meow/dsh-meow-memory`（436 星）、`kenz1117/dsh-engram`（91 星，用 `new Context()` + 真实 `ToolsService` + `cordis-plugin-loader` 做组合测试）、`STARDUSTLC666/dsh-dream`（真人 `source.kind === 'user'` 过滤思路）。
+- 社区参考（已实际用于本轮方案选型）：`kenz1117/dsh-engram`（91 星，`tsdown` 打包 + `copy-engine.mjs` 内联引擎 + peer `optional: true` + pnpm 10）是本插件内联 Core 方案的直接参考；`STARDUSTLC666/dsh-dream`（15 星，外部 `dependencies` 放已发布 npm 的 `@stardustlc/dsh-updates`）与 `Phant0Meow/dsh-meow-memory`（436 星）仅作机制参考，未引入它们的代码或依赖。
 
 ### 6. 隔离真机冒烟执行结果（已完成）与后续可选方向
 
 `scripts/smoke-dsh-profile.mjs`（根命令 `pnpm run smoke:dsh`）已落地并全绿通过，结构如下（后续回归直接跑即可，不必重写）：
 
-- **父进程安全护栏**：快照真实 `~/.dsh` 与 `~/.agents` 的文件元数据（仅路径/类型/size/mtimeMs，**从不读文件内容**，不跟随 junction），断言冒烟前后元数据完全一致（0 差异才判 PASS，结果放在 `finally` 中即使子进程失败也强制比对并打印差异）。为每个子进程注入全新临时 `DSH_HOME`、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED=1`、`DSH_TELEMETRY_MODE=DISABLED`，删除 `DEEPSEEK_API_KEY`/`OPENAI_API_KEY` 等凭据环境变量，`cwd` 设为临时目录。
-- **子进程断网与硬隔离**：启动前校验 `DSH_HOME`/`DSH_AGENTS_HOME` 位于临时 `SMOKE_ROOT` 下；patch `fetch`/`http.request`/`https.request`/`net.Socket.prototype.connect`/`net.connect`/`tls.connect` 拒绝所有 TCP 出站并记录次数（放行本地命名管道 IPC），最终断言 `networkAttempts.length === 0`。
-- **三次真实启动**（每次都走官方 `initProfile`（首次）→ profile `node_modules/@dreamora/dsh-plugin` junction → `loadProfile`（断言 `skippedBundles=[]`、两层 bundle 均在）→ `createRuntimeResolution`（断言 `linkedRoots` 含本插件）→ profile 用户层 `cordis.patch.yml` 覆盖 `dreamora` 行 `databasePath` + `overlayPaths` 补丁层 → `boot`（`prepare` 中按官方 `runProfile` 方式 provide `profileContext`、`DSH_LAUNCH_ENVIRONMENT_KEY`、挂 `PluginPackages` 与 `provideCmdline`）→ `loader.await()` → `auditStartupEntries`）：
-  1. `ws`（`dsh-base` + overlay 插入 `workspace` 行）：25 项检查全过（fiber ACTIVE、24 工具含 5 个 Dreamora、真 `WorkspaceRegistry` 归属与 `mainDirectory`、真子智能体工具屏蔽且不影响官方工具、真 `session.append` 触发规则采集、`dreamora_source` 精确回读、跨工作区隔离 `NOT_FOUND`、非前缀消息自动关联来源、project scope 与 `REPO_OUTSIDE_WORKSPACE`、子会话同工作区也不采集、秘密拒写（工具+自动采集双路）、`detachSession` 撤权与重挂恢复、非用户来源不采集、dispose 后来源可读、JSONL 持久化落盘、根上下文干净 dispose）。
-  2. `bare`（纯 `dsh-base`，无 `workspaceRegistry`）：11 项检查全过（插件 ACTIVE、5 工具注册、`SCOPE_UNAVAILABLE` fail-closed、规则采集空跑、无 workspace 下子智能体仍被 mask）。
-  3. `ws-reboot`（新子进程重启同一 `dshHome` 与同一 DB）：跨进程持久化全过（`wsRegistry.get` 取回持久化工作区、`workspace` 与 `project` 记忆及 UUID 绑定 JSON 完整保留、上一进程历史会话的来源原文逐字读回）。
-  - 调试临时目录默认全部自动清理；排查失败可加环境变量 `SMOKE_KEEP_TEMP=1` 保留现场，或用 `DSH_INSTALL_ANCHOR=<.../@deepseek-ai/dsh/package.json>` 指向其他机器上的 `0.4.0-rc.1` 安装。
+- **父进程安全护栏与打包**：快照真实 `~/.dsh` 与 `~/.agents` 的文件元数据（仅路径/类型/size/mtimeMs，**从不读文件内容**，不跟随 junction），断言冒烟前后元数据完全一致（0 差异才判 PASS，放在 `finally` 中即使子进程失败也强制比对）。先用 `pnpm pack`（`cwd: packages/dsh-plugin`）打出 tarball 到 `smokeRoot/pack`，再给 4 个子进程注入全新临时 `DSH_HOME`（`install` 模式用独立的 `dsh-home-install`）、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED=1`、删除凭据 env、`cwd` 设为临时目录，并传 `SMOKE_PLUGIN_TARBALL` 与 `SMOKE_PNPM_CJS`。
+- **子进程断网与硬隔离**：启动前校验 `DSH_HOME`/`DSH_AGENTS_HOME` 位于临时 `SMOKE_ROOT` 下；patch `fetch`/`http.request`/`https.request`/`net.Socket.prototype.connect`/`net.connect`/`tls.connect` 拒绝所有 TCP 出站并记录次数（放行本地命名管道 IPC），断言 `networkAttempts.length === 0`。
+- **4 个子进程场景（全部真实 DSH `0.4.0-rc.1` `loadProfile` + `createRuntimeResolution` + `boot` + `PluginPackages` + `auditStartupEntries`）**：
+  1. `ws`（junction 链接 + `dsh-base` + overlay 插入 `workspace` 行）：**25 项检查全过**，主会话 24 工具（5 个 Dreamora + 19 个官方），真 `WorkspaceRegistry`、真子智能体 mask、规则采集、`dreamora_source` 回读、跨工作区隔离、project scope、密钥拒绝、`detachSession` 撤权恢复等，boot 约 3.5 秒。
+  2. `bare`（纯 `dsh-base`，无 `workspaceRegistry`）：**11 项检查全过**，插件 ACTIVE、5 工具注册、`SCOPE_UNAVAILABLE` fail-closed、规则采集空跑、子代理仍 mask，boot 约 3.4 秒。
+  3. `ws-reboot`（新子进程重启同一 `dshHome` 与同一 DB）：**10 项检查全过**，跨进程 `wsRegistry.get` 找回工作区、`workspace`/`project` 记忆与 UUID 绑定 JSON 保留、`dreamora_source` 对上一进程历史会话读回逐字原文（`matchesOriginalText: true`），boot 约 3.5 秒。
+  4. `install`（无手工 junction，全新临时 `dsh-home-install`）：**9 项检查全过**——① `pnpm pack` tarball（63,550 B）就绪；② 官方 `runPluginCommand` `add` 离线 exit 0；③ `dsh.profile.bundles` 自动变为 `['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']`；④ 安装包 `realpath` 在临时 profile 内（非仓库链接）、`dependencies` 为空、无单独 `@dreamora/core`；⑤ 对安装出的包 `loadProfile`（`skippedBundles=[]`）+ `boot` 验收通过（5 工具 ACTIVE、临时 DB 生成非空、`dreamora_save`/`search` 正常、`api_key = sk-...` 被内联过滤器以 `SENSITIVE_CONTENT` 拒绝、子代理 mask 生效）；⑥ 官方 `runPluginCommand` `remove` 离线 exit 0，`package.json` 依赖与 `bundles` 同步移除；⑦ 卸载后再 `boot` 正常，工具表 0 个 `dreamora*`；⑧ 原 SQLite DB 完整保留在磁盘上；⑨ pnpm 孙进程 `NODE_OPTIONS` preload TCP 拦截日志 0 行（同时进程内 `networkAttempts` 也为 0）。
+  - 调试临时目录默认全部自动清理；排查失败可加 `SMOKE_KEEP_TEMP=1` 保留现场，或用 `DSH_INSTALL_ANCHOR=<.../@deepseek-ai/dsh/package.json>` 指向其他机器上的 `0.4.0-rc.1` 安装，用 `SMOKE_PNPM_CJS=<.../pnpm.cjs>` 指定 pnpm 10 入口。
 
-**后续候选方向（按风险/依赖排序，涉及用户真实环境或外部副作用的必须先问用户）：**
-1. **正式 `dsh plugin add` 安装路径验收**（涉及用户真实 profile 与本机 pnpm 12 symlink 问题，**需用户授权并等用户回来拍板**）：先解决/绕开 pnpm 12（例如把纯 JS pnpm 10 放进隔离 PATH，或仅在临时 `DSH_HOME` 里验证 `dsh plugin --profile <name>` 的 pnpm 调用是否接受 PATH 前置的 pnpm 10 shim）。
-2. **真实 `0.3.0-rc.4` 运行时戳记 vs 全局 `0.4.0-rc.1` CLI 分叉的处置方案**：本机正式 DSH runtime 目录戳记仍是 `0.3.0-rc.4`，而插件要求 `>=0.4.0-rc.1 <0.5.0`；升级正式运行时或切换官方启动方式会改用户环境，**必须用户在场确认**。
-3. **模型相关能力**（需用户明确授权且确认 API/订阅成本与隐私边界，当前用户未授权调模型）：模型自动抽取、自动上下文召回注入、真实对话验收。
-4. **完整 `dsh-web-app` 浏览器组合根 + UI（记忆中心/来源折叠面板）与 fork 继承前缀在真实 store 的端到端 append 验收**。
+**后续候选方向（按风险/依赖排序；标注“需用户拍板”的涉及用户真实环境或外部成本，用户离开期间不要动）：**
+1. **（需用户拍板）正式写入用户真实 DSH profile 验收**：用户本机 runtime 戳记为 `0.3.0-rc.4` 而插件要求 `>=0.4.0-rc.1 <0.5.0`，装前必须先和用户确认运行时升级/启动方式（或仅装到一个用户指定的新建 0.4 profile 名而不碰默认 profile）；还要确认正式 profile 内 `dsh plugin` 调用时用的 pnpm（本机全局 pnpm 12 坏，正式安装需把纯 JS pnpm 10 放 PATH 或用 `options.command` 指定，并让用户知情）。
+2. **（需用户拍板）`git push` 到 `origin/main`**：本地当前领先 `origin/main` **6 笔**（`b47d903`..本提交），用户从未授权 push，保持不 push。
+3. **（需用户拍板）模型相关能力与成本边界**：模型自动抽取、自动上下文召回注入、真实对话 agent loop 验收（当前硬红线不调模型、不发外网）。
+4. **（用户在场可做）完整 `dsh-web-app` 浏览器组合根 + 记忆 UI（记忆中心/来源折叠面板，属尚未开发的 UI 工作）与 fork 继承前缀在真实 store 的端到端 append 验收**；若未来要公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联（当前私有 `0.0.0-development` 阶段 `.d.ts` 类型引用私有 `@dreamora/core` 不影响 DSH 运行）。
 
 ---
 
