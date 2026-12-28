@@ -850,6 +850,165 @@ async function runChild(mode) {
         assert.equal(restored.text, nonPrefixText);
         record('after real ws1.attachSession re-attach, source read immediately recovers');
 
+        // Real fork inherited-prefix boundary on the live Session store (official session.data.fork +
+        // ctx.agents.createFromData, zero model calls, same workspace as official forkSession does).
+        const forkPrefixText = '记住：fork切点前基线记忆不应在分叉后重复采集';
+        const forkBaseEv = appendUser(h1.agent, forkPrefixText);
+        await sleep(60);
+        const cutSeq = forkBaseEv.seq;
+
+        const searchBeforeFork = okValue(await callTool(h1b.agent, 'dreamora_search', { query: 'fork切点前基线记忆' }));
+        assert.equal(searchBeforeFork.ok, true);
+        assert.equal(
+          searchBeforeFork.memories.filter((m) => m.body === 'fork切点前基线记忆不应在分叉后重复采集').length,
+          1,
+          'source session rule capture stores prefix memory exactly once before fork',
+        );
+
+        // Match official SessionController.forkSession sequence:
+        // observeSession -> source.data.fork(at) -> agents.createFromData -> workspace.attachSession.
+        // Never call live session.data.flush() here: post-entry events belong to the persistence session/event writer.
+        const sessionQuerySvc = ctx.get('sessionQuery');
+        assert.ok(sessionQuerySvc, 'real sessionQuery service available');
+        const obs = await sessionQuerySvc.observeSession(String(h1.agent.session.id));
+        let childData;
+        try {
+          const forkChildId = `session-${globalThis.crypto.randomUUID()}`;
+          childData = await obs.data.fork(forkChildId, { at: cutSeq, meta: {} });
+        } finally {
+          obs[Symbol.dispose]?.();
+        }
+        const forkHandle = await agentsReg.createFromData(childData);
+        await ws1.attachSession(String(childData.header.id));
+        try {
+          const forkSession = forkHandle.agent.session;
+          assert.equal(forkSession.header.origin, undefined, 'official ordinary fork header.origin === undefined');
+          assert.equal(forkSession.header.isSeeded, true, 'fork header.isSeeded === true');
+          assert.equal(Number(forkSession.inheritedEventCount), cutSeq + 1, 'fork inheritedEventCount === cutSeq + 1');
+          assert.ok(Number(forkSession.inheritedEventCount) > cutSeq, 'fork cut seq lies strictly inside inherited prefix');
+
+          // Forked ordinary main session (origin undefined) keeps main tools visible (not subagent-masked).
+          const forkToolNames = toolsSvc.getAll(forkHandle.agent).map((t) => t.name);
+          for (const n of DREAMORA_TOOLS) assert.ok(forkToolNames.includes(n), `fork main session sees ${n}`);
+          record('real fork via observeSession.data.fork + createFromData: origin===undefined, isSeeded===true, inheritedEventCount===cutSeq+1, main tools visible', {
+            cutSeq,
+            inheritedEventCount: Number(forkSession.inheritedEventCount),
+          });
+
+          // Seed replay of the inherited prefix must NOT re-run rule capture in workspace DB.
+          await sleep(80);
+          const searchAfterFork = okValue(await callTool(h1b.agent, 'dreamora_search', { query: 'fork切点前基线记忆' }));
+          assert.equal(searchAfterFork.ok, true);
+          assert.equal(
+            searchAfterFork.memories.filter((m) => m.body === 'fork切点前基线记忆不应在分叉后重复采集').length,
+            1,
+            'inherited prefix messages in fork seed are never re-captured by session/event rule listener',
+          );
+
+          // lastUserSeq must NOT be polluted by fork seed replay: saving right now links no fork prefix source.
+          const preMsgSave = okValue(
+            await callTool(forkHandle.agent, 'dreamora_save', { body: 'fork建立后未发新消息前的保存不应挂继承前缀来源' }),
+          );
+          assert.equal(preMsgSave.ok, true, JSON.stringify(preMsgSave));
+          const preMsgFound = okValue(await callTool(forkHandle.agent, 'dreamora_search', { query: '不应挂继承前缀来源' }));
+          const preMsgView = preMsgFound.memories.find((m) => m.memoryId === preMsgSave.memoryId);
+          assert.ok(preMsgView, 'pre-message save exists');
+          const forkPrefixSrcPrefix = `dsh-session://${encodeURIComponent(String(forkSession.id))}/`;
+          const badLinked = (preMsgView.sources ?? []).filter(
+            (s) => s.kind === 'message' && String(s.id).startsWith(forkPrefixSrcPrefix),
+          );
+          assert.deepEqual(badLinked, [], 'no fork-inherited message source may be linked before a post-cut user message');
+          record('fork seed replay does not re-capture prefix AND does not pollute lastUserSeq (no inherited source auto-linked)');
+
+          // Post-cut real user message in the fork IS captured and can be sourced verbatim (inheritedEventCount is precise, not over-blocking).
+          const postForkText = '记住：fork切点后的真人指令应当正常采集';
+          const postEv = appendUser(forkHandle.agent, postForkText);
+          assert.ok(postEv.seq >= Number(forkSession.inheritedEventCount), 'appended post-cut message seq >= inheritedEventCount');
+          await sleep(80);
+          const postSearch = okValue(await callTool(h1b.agent, 'dreamora_search', { query: 'fork切点后的真人指令' }));
+          assert.equal(postSearch.ok, true);
+          assert.ok(
+            postSearch.memories.some((m) => m.body === 'fork切点后的真人指令应当正常采集'),
+            'post-cut real user message in fork IS captured into shared workspace scope',
+          );
+
+          const forkSaved = okValue(
+            await callTool(forkHandle.agent, 'dreamora_save', { body: '分叉后保存的记忆关联切点后来源', tags: ['fork-test'] }),
+          );
+          assert.equal(forkSaved.ok, true, JSON.stringify(forkSaved));
+          const forkFound = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '分叉后保存的记忆关联切点后来源' }));
+          const forkView = forkFound.memories.find((m) => m.memoryId === forkSaved.memoryId);
+          assert.ok(forkView, 'fork-saved memory visible in shared workspace');
+          const postSrc = (forkView.sources ?? []).find(
+            (s) => s.kind === 'message' && String(s.id).startsWith(forkPrefixSrcPrefix),
+          );
+          assert.ok(postSrc, 'fork-saved memory auto-linked post-cut message source from fork session');
+          const forkReadBack = okValue(
+            await callTool(h1b.agent, 'dreamora_source', { memoryId: forkSaved.memoryId, sourceId: postSrc.id }),
+          );
+          assert.equal(forkReadBack.ok, true, JSON.stringify(forkReadBack));
+          assert.equal(forkReadBack.text, postForkText, 'source readback from fork returns verbatim post-cut text');
+
+          // Passing an inherited-prefix seq locator explicitly is refused and leaks no text.
+          const inheritedLocator = `dsh-session://${encodeURIComponent(String(forkSession.id))}/${cutSeq}`;
+          const inheritedTry = await callTool(h1b.agent, 'dreamora_source', {
+            memoryId: forkSaved.memoryId,
+            sourceId: inheritedLocator,
+          });
+          const inheritedVal = inheritedTry.value ?? inheritedTry;
+          assert.equal(inheritedVal.ok, false, 'inherited-prefix locator must not read source');
+          assert.ok(!JSON.stringify(inheritedVal).includes('fork切点前基线记忆'), 'inherited prefix text never leaked');
+
+          // Prove source.ts's fork-inherited prefix guard (seq < window.inheritedEventCount -> SOURCE_REVOKED)
+          // fires on the REAL sessionQuery.readEvent window for a real readable user/message in the fork prefix.
+          // Public tools never auto-link a prefix seq, so stub ONLY store.get's linked-source row (to pass line 70);
+          // workspaces and sessionQuery are the real host services.
+          const { readAuthorizedSource } = await import(pathToFileURL(path.join(PLUGIN_DIR, 'dist', 'index.js')).href);
+          const forkSid = String(forkSession.id);
+          const prefixEventWindow = await sessionQuerySvc.readEvent({ sessionId: forkSid, seq: cutSeq });
+          assert.equal(prefixEventWindow.session.id, forkSid);
+          assert.equal(prefixEventWindow.session.origin, undefined);
+          assert.equal(Number(prefixEventWindow.inheritedEventCount), cutSeq + 1);
+          assert.equal(prefixEventWindow.target.type, 'user/message');
+          const prefixLocator = `dsh-session://${encodeURIComponent(forkSid)}/${cutSeq}`;
+          const guardResult = await readAuthorizedSource(
+            {
+              store: { get: () => ({ sources: [{ kind: 'message', id: prefixLocator }] }) },
+              resolver: {
+                resolveScope: () => ({ ok: true, scope: { kind: 'workspace', id: String(ws1.id) }, workspaceId: String(ws1.id) }),
+                resolveCallerWorkspace: () => ({ ok: true, workspaceId: String(ws1.id) }),
+              },
+              workspaces: wsRegistry,
+              sessionQuery: sessionQuerySvc,
+            },
+            {
+              sessionId: String(h1b.agent.session.id),
+              origin: undefined,
+              memoryId: forkSaved.memoryId,
+              sourceId: prefixLocator,
+              selector: { kind: 'workspace' },
+            },
+          );
+          assert.equal(guardResult.ok, false, JSON.stringify(guardResult));
+          assert.equal(guardResult.code, 'SOURCE_REVOKED', `expected SOURCE_REVOKED from fork prefix guard, got ${JSON.stringify(guardResult)}`);
+          assert.ok(!JSON.stringify(guardResult).includes('fork切点前基线记忆'), 'SOURCE_REVOKED guard leaks zero prefix text');
+          record('readAuthorizedSource on real sessionQuery.readEvent fork window (target is real user/message, inheritedEventCount=cutSeq+1): seq=cutSeq refused with SOURCE_REVOKED and 0 text leak (only memory-link row stubbed)');
+
+          record('post-cut real user message in fork IS captured and its source reads back verbatim via real sessionQuery.readEvent; inherited locator refused');
+
+          // Dispose fork live agent -> source read still works from persisted seeded JSONL via sessionQuery cold read.
+          await forkHandle.dispose();
+          const coldForkRead = okValue(
+            await callTool(h1b.agent, 'dreamora_source', { memoryId: forkSaved.memoryId, sourceId: postSrc.id }),
+          );
+          assert.equal(coldForkRead.ok, true, `persisted fork source cold read failed: ${JSON.stringify(coldForkRead)}`);
+          assert.equal(coldForkRead.text, postForkText);
+          record('after disposing live fork Agent handle, source read from persisted seeded fork session via sessionQuery still returns verbatim text');
+        } finally {
+          await forkHandle.dispose().catch(() => {});
+          await ws1.detachSession(String(childData.header.id)).catch(() => {});
+        }
+
         // Non-user source kind appended to real store (if surface accepts custom kind).
         try {
           const pluginInjected = appendUser(h1.agent, '记住：非用户来源注入不应采集', {
