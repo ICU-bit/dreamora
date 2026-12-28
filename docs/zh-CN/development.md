@@ -1,18 +1,18 @@
 # Dreamora · 如我所梦｜开发设计与路线图
 
-**状态：独立 Core 开发中，尚未发布。** 已有本地检索、来源引用、版本化更正、单范围数据交换和全库快照。没有可安装的 DSH 插件、会话接入或界面，尚未达到 alpha.1。第 1 节记录实际实现，后续设计和验收目标不代表已交付。
+**状态：独立 Core 与 DSH 适配契约开发中，尚未发布。** Core 已有本地检索、来源引用、版本化更正、单范围数据交换和全库快照；`@dreamora/dsh-plugin` 已实现三种精确 scope、5 个主智能体工具、规则前缀采集与来源撤权查阅契约，并**仅在合成宿主测试中通过**。仍未安装到任何真实 DSH profile、没有界面、未接入模型，尚未达到 alpha.1。第 1 节记录实际实现，后续设计和验收目标不代表已交付。
 
-首个目标是让 Windows 版 DeepSeek Harness（DSH）拥有可靠的跨会话长期记忆。按跨平台设计，其他平台分别验证。文件导航：[中文主页](../../README.zh-CN.md) · [English README](../../README.md) · [English design overview](../en/development.md) · [路线图](../../ROADMAP.md)。
+首个目标是让 Windows 版 DeepSeek Harness（DSH）拥有可靠的跨会话长期记忆。按跨平台设计，其他平台分别验证。文件导航：[中文主页](../../README.zh-CN.md) · [English README](../../README.md) · [English design overview](../en/development.md) · [DSH 适配层契约](dsh-adapter.md) · [路线图](../../ROADMAP.md)。
 
 ## 1. 模块与执行边界
 
 DSH 原生插件负责会话接入、工具权限、上下文传递和界面。独立的 Dreamora Core 负责抽取、存储、检索、证据与记忆演化。核心不依赖 DSH 会话对象，便于未来接入 MCP 等客户端。基础功能不要求用户另装常驻服务。
 
-技术基线：TypeScript、Cordis、React、Node 内置 SQLite。目前独立核心仅使用 Node 内置能力，不依赖外部服务；调用是同步的。Windows 上已验证合成数据场景，其他平台、真实负载、插件加载和模型能力未验收。
+技术基线：TypeScript、Cordis、React、Node 内置 SQLite。Core 运行时仅使用 Node 内置能力，不依赖外部服务，调用是同步的。Core 与适配器都在 Windows 上通过了合成数据场景验证；其他平台、真实负载、真实 profile 插件加载和模型能力未验收。
 
 ### 当前开发核心的本地验证（非产品安装指南）
 
-仓库根目录使用 pnpm 12、Node.js 26+（需 SQLite FTS5 trigram 和中文 ICU 分词）。执行 `pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm run build` 和 `pnpm test`。合成数据仅写入系统临时目录，由父测试清理。Windows、Node v26.15.1、pnpm 12.30.1：类型检查与构建通过，35 项测试中 34 项通过、0 项失败、1 项 POSIX 权限用例跳过。`@dreamora/core` 是私有开发包，从 `packages/core/dist/index.js` 导入 `MemoryStore`、`MemoryError`、`createScope` 和相应类型。
+仓库根目录声明 `packageManager: pnpm@12.30.1`，要求 Node.js 26+（需 SQLite FTS5 trigram 和中文 ICU 分词）。根脚本 `pnpm run typecheck`、`pnpm run build` 和 `pnpm test` 已覆盖 `packages/core` 与 `packages/dsh-plugin` 两个包。合成数据仅写入系统临时目录，由测试清理。Windows、Node v26.15.1 实测：类型检查与构建通过；Core 35 项测试中 34 项通过、0 项失败、1 项 POSIX 权限用例跳过；适配器 13 项测试全部通过（含 2 项使用真实 Cordis `Context` + `ToolsService` 管线和临时 SQLite 的集成测试）。**本机包管理器注意**：实测 pnpm 12 原生二进制在本机 `install` 时创建目录符号链接报 `os error 2`，本次安装与验收改用纯 JS `pnpm@10.34.10`（加 `--config.manage-package-manager-versions=false --config.package-manager-strict=false --config.auto-install-peers=false`）执行，细节见 [DSH 适配层文档](dsh-adapter.md#本机包管理器说明)。`@dreamora/core` 与 `@dreamora/dsh-plugin` 均为私有开发包。
 
 `MemoryStore.open(absoluteFilename)` 只接受现有父目录中的本地 `.sqlite` 文件：缺失路径以独占创建，不能覆盖已有文件；现有空白、外部或版本不兼容数据库只读拒绝。`MemoryStore.openDefault()` 使用系统用户数据目录下的 `Dreamora/memory.sqlite`，并允许宿主通过 `dataDirectory` 显式覆盖；测试应传入系统临时目录，不能触碰真实用户库。每次 API 操作都要传入完整 scope，例如 `{ kind: "project", id: "stable-project-id" }`、`{ kind: "workspace", id: "stable-workspace-id" }` 或 `{ kind: "global", id: "user:$local" }`；宿主适配器负责提供不透明、稳定的项目/工作区 ID，Core 不从会话对象或路径自行推导，也没有缺失 scope 的全局回退。可用 `createScope(kind, id)` 复用同一验证。常用操作为 `store.create(scope, { memoryId, eventId, body, tags?, sources? })`、`store.get(scope, memoryId)`、`store.list(scope)`、`store.search(scope, { query, limit? })`、`store.update(scope, memoryId, { eventId, revision, body?, tags?, addSources?, removeSources? })`、`store.correct(...)` 和 `store.remove(scope, memoryId, { eventId, revision })`。来源为不透明 `{ kind: "message" | "import" | "manual", id }` 引用，Core 不保存消息正文；来源链接增删与记忆更新共享 revision 和事务。`correct` 将事件标记为 manual，旧 revision 的后台写入会冲突。删除清除正文、标签及来源链接并保留墓碑；已消费事件重放只返回回执、不再改链接。使用结束后调用 `store.close()`。
 
@@ -41,7 +41,9 @@ DSH 原生插件负责会话接入、工具权限、上下文传递和界面。�
 
 在已安装的 DSH `0.3.0-rc.4` 运行时中，Host `workspaceRegistry` 提供持久 Workspace 的 `id`、规范化 `path`、列表、按 ID 获取和按路径解析；目前它是最接近首版项目边界的宿主标识来源。`workingDirectory` 是每个会话可变的 cwd，不能当作稳定项目 ID；运行时也未发现通用的 project 服务或稳定本地 user ID。Core 因此只接受宿主适配器传入的不透明 ID：优先使用 WorkspaceId，需要区分 Workspace 内项目时由宿主另建持久 projectId 映射，不对路径做哈希推断。Workspace 删除后重建是否复用 ID、Client 是否可直接订阅 Host follow，以及账号身份服务的实际挂载仍未验证；插件实现前必须把这些生命周期和空值语义写入适配契约。
 
-适配器须在授权范围内按会话归属解析 WorkspaceId，映射不唯一、缺失或删除时停止对应范围操作，不能按同名路径继承或回退全局。来源 ID 需能区分不同会话的同名消息，回查前重新授权。上述宿主接入尚未实现。
+适配器须在授权范围内按会话归属解析 WorkspaceId，映射不唯一、缺失或删除时停止对应范围操作，不能按同名路径继承或回退全局。来源 ID 需能区分不同会话的同名消息，回查前重新授权。
+
+**2026-12 适配契约进展（目标 DSH `0.4.0-rc.1`）**：上述规则已在 `@dreamora/dsh-plugin` 实现并通过合成测试：使用 `0.4.0-rc.1` 的 `workspaceRegistry.resolveBySession` 与 `environments.mainDirectory` 解析工作区（不再使用旧版 `workingDirectory` 或假定 `Workspace.path`），project 通过工作区内 `repoDir` 到不透明 UUID 的持久绑定映射区分，来源 locator 为 `dsh-session://<sessionId>/<seq>` 且每次回查经 `ctx.sessionQuery.readEvent` 重新鉴权（含异步返回后二次复核）。**注意**：该接入只在合成 Cordis 宿主与替身工作区/会话查询服务上验证；未在真实 profile 安装或运行，也未解决本机 runtime 戳记 `0.3.0-rc.4` 与全局 CLI `0.4.0-rc.1` 的版本分叉（`0.3.0-rc.4` 不具备上述 `0.4` 接口）。完整契约与已验证/未验证清单见 [DSH 适配层文档](dsh-adapter.md)。
 
 SQLite、导出与备份均未加密，scope 仅提供逻辑隔离；POSIX 拒绝组或其他用户可访问的父目录及数据库文件，Windows 依赖宿主 ACL。Core 没有独立原文或凭据字段，也不会自动识别正文、标签或来源 ID 中的敏感信息，调用方必须先筛选。历史正文、画像、队列、周期备份、自动抽取和自动召回未实现。
 

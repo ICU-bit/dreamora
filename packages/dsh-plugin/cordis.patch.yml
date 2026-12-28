@@ -1,0 +1,4 @@
+# Bundle patch for local checkout installation only. Not applied automatically.
+- insert:
+    - id: dreamora
+      name: '@dreamora/dsh-plugin'
