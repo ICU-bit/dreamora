@@ -22,6 +22,7 @@ Thank you for helping shape a local-first memory system. The [independent SQLite
 ## Review, security and conduct
 
 - Keep review comments focused on the problem, evidence and trade-offs. Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Every local commit during active development updates `HANDOFF.md` in the same commit (progress, environment commands, pitfalls, verification counts, boundaries, next steps), so an interrupted session can be resumed by someone else from the repository alone.
 - For a vulnerability, follow the [Security Policy](SECURITY.md); do not publish exploit details or private material in an issue. There is no promised private email or private issue channel.
 - Community contributions may include future adapter documentation, examples and contract tests. This prepares for collaboration; it does not create installable adapters or a dependency on third-party services today.
 - Contributions are reviewed on their merits and cannot bypass privacy, credential, source-validation or host-permission rules.
