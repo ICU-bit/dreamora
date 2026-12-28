@@ -141,7 +141,7 @@
 
 ### 5. 真机隔离冒烟只读摸底结论（进行中，安全红线勿越）
 
-- 本机 DSH 现状：全局 npm CLI 为 **`@deepseek-ai/dsh@0.4.0-rc.1`**（路径 `C:\Users\nomore\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh`，包内带 `src/*.ts` 源码和全部 `@deepseek-ai/dsh-*` 子包 `src`+`lib`），但 `~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 戳记仍为 `0.3.0-rc.4`。0.3 的 `workspaceRegistry` 接口与 0.4 的 `resolveBySession` 不同，**当前插件只能跑在 `0.4.0-rc.1` 宿主上**。
+- 本机 DSH 现状：全局 npm CLI 为 **`@deepseek-ai/dsh@0.4.0-rc.1`**（路径 `C:\Users\nomore\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh`，包内带 `src/*.ts` 源码和全部 `@deepseek-ai/dsh-*` 子包 `src`+`lib`）。**更正此前误读**：`~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 里 `desktopVersion: "0.4.0-alpha.1"`，并无 `0.3.0-rc.4`（`0.3.0-rc.4` 只是 `desktop` profile 里 `@deepseek-ai/dsh-subagent-codex` 的依赖版本）；runtime 目录只是桌面自带 Node/pnpm/Python 工具链，官方 `getDshRuntimeVersion()` 取 `dsh-app-boot` 包版本（`0.4.0-rc.1`），`engines.dsh` 预检不会被拦截。插件当前跑在 `0.4.0-rc.1` 宿主上。
 - **官方隔离环境变量**（`@deepseek-ai/dsh-home-paths`）：`DSH_HOME`（覆盖 `~/.dsh`）和 `DSH_AGENTS_HOME`（覆盖 `~/.agents`）。任何隔离冒烟必须**同时**把这两个环境变量指向全新的临时目录，并设 `DSH_TELEMETRY_DISABLED=1`（非空即关闭 OTel 上报；也建议在 overlay 里把 `session-telemetry-otel` 行设为 `disabled: true`）。测试前后对比真实 `~/.dsh` 与 `~/.agents` 的文件元数据（路径+大小+mtime，**不读会话正文**）确认零改动。
 - **官方 profile 机制**（读自全局 DSH `src/args.ts`、`src/plugin.ts`、`src/profile-boot.ts`）：
   - 配置组合顺序：profile `package.json` 的 `dsh.profile.bundles` 各包的 `dsh.bundle.patch` → profile 目录 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch` overlays → telemetry 开关。`prepareProfile` 会往 profile 目录写空根 `cordis.yml`（所以 `--dump-config` 虽“不挂载插件”，也必须在隔离 `DSH_HOME` 下跑！）。
@@ -184,7 +184,18 @@
   - 安全终态：`realHomeDiffs: []`（真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异）、`isolatedAuthDirDeleted: true`、无 `dreamora-dsh-llm-*` 残留目录。`SMOKE_KEEP_TEMP=1` 可保留现场排查；`SMOKE_LLM_REPORT=<路径>` 可指定最终 JSON 报告路径（注意成功报告含模型回复摘要，不含 API Key）。
 
 **后续候选方向（按风险/依赖排序；标注“需用户拍板”的涉及用户真实环境或外部成本，用户离开期间不要动）：**
-1. **（需用户拍板）正式写入用户真实 DSH profile 验收**：用户本机 runtime 戳记为 `0.3.0-rc.4` 而插件要求 `>=0.4.0-rc.1 <0.5.0`，装前必须先和用户确认运行时升级/启动方式（或仅装到一个用户指定的新建 0.4 profile 名而不碰默认 profile）；还要确认正式 profile 内 `dsh plugin` 调用时用的 pnpm（本机全局 pnpm 12 坏，正式安装需把纯 JS pnpm 10 放 PATH 或用 `options.command` 指定，并让用户知情）。
+1. **（已完成，2026-12-29）新建独立真实 profile `dreamora-test` 装进真实 `~/.dsh` 验收并彻底清理**：脚本 [`scripts/verify-real-profile.mjs`](scripts/verify-real-profile.mjs)，模型硬限定 `provider: 'deepseek-official', model: 'deepseek-flash'`（官方模型名 **`DeepSeek-V4.1-Flash`**；用户明确禁止用其他模型/日常 `api.daaiapi.com` 中转）。做法与实测结果：
+   - 断言 `~/.dsh/profiles/dreamora-test` 事先不存在 → 官方 `initProfile(dir, ['@deepseek-ai/dsh-base'])` → 官方 `runPluginCommand` `add` 自包含 tarball（通过 `options.command = process.execPath`、`options.args = [pnpmCjs, --config.manage-package-manager-versions=false, ...]` 指定纯 JS pnpm 10；pnpm 的 store/cache/TEMP/HOME 全指临时目录且 `npm_config_offline=true`，孙进程 TCP 全断；`DSH_HOME` 指真实 `~/.dsh` 以与 `pmContext.dir` 对齐）。实测 `add` exit 0，插件物理落在真实 profile `node_modules`，reconcile 自动把 `@dreamora/dsh-plugin` 写进 `dsh.profile.bundles`。
+   - 在 profile 自己的 `cordis.patch.yml` 里写 `insert: [{ id: 'workspace', name: '@deepseek-ai/dsh-workspace' }]` 和 `dreamora` 的 `databasePath`（`<profile>/data/dreamora.sqlite`）/`enableProjectScope: true`（不用 overlay 手动 insert workspace）。boot 时用 `loadProfile('dsh', 'dreamora-test', installAnchor, realDshHome, { userLayer: true })` 加载真实 profile，而子进程运行时 `DSH_HOME`/`DSH_AGENTS_HOME` 指临时目录（会话库、工作区注册表、`.credentials.yaml` 全落临时目录）；`--patch` overlay 只放卫生禁用项（含校验 collector 收到 `assistant/message.model` 等于 `deepseek-flash`）。
+   - 子进程网络护栏只放行 `api.deepseek.com:443` 与本地回环/命名管道，其它 TCP 一律抛错并计入 `blockedAttempts`（实测 0 拦截）。分两个独立 node 子进程跑 Phase 1（Turn1 保存 + Turn2 模型**自己调用 `dreamora_source`**，脚本 `modelCalledDreamoraSource: true`）与 Phase 2（跨进程 Turn3a 零提示 recall `searchCalled: true, answerCorrect: true` + Turn4 `dreamora_forget` 删除并复搜确认空）。
+   - 收尾：官方 `runPluginCommand` `remove` exit 0（`package.json` dependency 与 `bundles` 同步移除）→ 物理删除整个 `dreamora-test` 目录与全部临时目录 → 断言 `~/.dsh` 与 `~/.agents` 所有既有文件/链接大小与 mtime 0 差异、无新增/残留路径、`.credentials.yaml` 及 `desktop`/`web`/`headless` 的 `package.json`/`pnpm-lock.yaml`/`cordis.patch.yml` SHA-256 0 变化（仅 `profiles` 父目录 mtime 因增删子目录变化，单独记录于 `dirMtimeTouched`）。
+   - 复现（PowerShell，需先把纯 JS pnpm 10 放在 `%TEMP%\dreamora-pnpm10-js`）：
+     ```powershell
+     $env:DEEPSEEK_API_KEY = '<你的 DeepSeek Key>'
+     $env:Path = 'C:\Program Files\nodejs;C:\Windows\System32;C:\Windows;' + $env:Path
+     node scripts/verify-real-profile.mjs   # exit 0 且输出 ok: true、cleanAfterwards: true 即全过
+     ```
+   - 注意：日常 `desktop` / `web` profile 本次**完全未改动**；若之后要把插件常驻进用户日常 profile，仍需单独确认目标 profile、第三方中转模型（`api.daaiapi.com`）兼容性（第三方网关可能不支持或改写工具调用）与 pnpm 11/12 store 行为。
 2. **（可选提示词优化，需用户拍板）`tools.ts` 中 `scope` 参数描述收紧**：若希望模型只在用户明确表达跨项目意图时才写 `global`（避免普通偏好被模型自主判成 global 后在默认 workspace 搜不到），改一行描述并补测试即可；本次为保持运行时代码稳定未改。
 3. **（用户在场可做）完整 `dsh-web-app` 浏览器组合根 + 记忆 UI（记忆中心/来源折叠面板，属尚未开发的 UI 工作）**；也可补测 fork 切在**未结束/被中断 turn 中间**（`resolveForkBoundary` 合成 closers）时的继承前缀边界（当前已测干净 `user/message` 切点全链路）。若未来要公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联（当前私有 `0.0.0-development` 阶段 `.d.ts` 类型引用私有 `@dreamora/core` 不影响 DSH 运行）。
 
