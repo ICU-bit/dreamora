@@ -129,7 +129,7 @@ Items formerly requiring a real browser session (**all verified on 2026-12-29 in
 
 1. **"Skip model setup" path (verified)**: unconfigured profiles do show onboarding overlays covering the sidebar — step 1 `预览版说明` uses `OnboardingModal` (`#root.inert = true`), while step 2 `开始使用` renders `settings.models.sign-in` (`SignInDialog`) through the plain `Modal` primitive **without setting `#root.inert`** yet with an `aria-modal="true"` mask that blocks real mouse clicks. The official skip path works with no `settings.section` fallback needed: click step-1 `继续` and step-2 header close button (`aria-label="关闭"`), entering no API key, making no sign-in requests, writing no model config; afterwards a real mouse click on sidebar Memory Center opens `main`.
 2. **Sourcemap (verified)**: fetching the `.js.map` URL over the real socket returns **HTTP 200** with a valid sectioned/identity sourcemap JSON; bundle loads and runs with 0 exceptions.
-3. Host runtime stamp on this machine (`0.3.0-rc.4` vs global CLI `0.4.0-rc.1`): browser acceptance ran strictly under a **temporary isolated `DSH_HOME`** with `0.4.0-rc.1` `dsh-web-app`, never modifying the user's real `web` profile.
+3. Host version on this machine is now `0.4.0-rc.2` for both desktop app and global CLI (earlier notes mistook `0.3.0-rc.4`, the dependency version of `@deepseek-ai/dsh-subagent-codex` in the `desktop` profile, for a host stamp): browser acceptance ran strictly under a **temporary isolated `DSH_HOME`**, never modifying the user's real `web`/`desktop` profile (later re-run via the global `0.4.0-rc.2` anchor with all 19 functional checks passing).
 
 ## Implementation findings addendum (2026-12-29: code implemented and verified by composition-root `web` smoke)
 

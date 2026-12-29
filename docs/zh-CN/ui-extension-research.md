@@ -153,7 +153,7 @@ function callHost(path: string, body: unknown): Promise<Response> {
 - **原浏览器实测待确认项（已于 2026-12-29 在完整 `dsh-web-app` + 无头 Edge 端到端中全部实测闭环，见下方第 7–8 条）**：
   1. 未配置模型 provider 时 onboarding 确实会弹模态遮挡侧栏：第一步「预览版说明」用 `OnboardingModal` 设 `#root.inert=true`；第二步「开始使用」（`settings.models.sign-in` 槽的 `SignInDialog`）直接用 `Modal` 原语而**不设 `#root.inert`**，却仍渲染 `role="dialog" aria-modal="true"` 遮罩挡住真人鼠标。官方跳过链路已实测有效：点第一步「继续」+ 点第二步标题栏关闭按钮（`aria-label="关闭"`），不填 API Key、不发登录请求、不写模型配置，弹窗卸载后真人鼠标点侧栏「记忆中心」正常进入 `main`。无需额外挂 `settings.section`。
   2. sourcemap 已实测：直接请求 `.js.map` URL 返回 **HTTP 200**（官方 `client-modules` 返回合法 sectioned/identity sourcemap JSON），bundle 正常加载执行 0 异常。
-  3. 本机 `~/.dsh` 运行时戳记为 `0.3.0-rc.4` 而全局 CLI 为 `0.4.0-rc.1`：本次真机浏览器验收严格在**临时隔离 `DSH_HOME`** 下用 `0.4.0-rc.1` 的 `dsh-web-app` 启动验证，未改用户真实 `web` profile。
+  3. 本机桌面版与全局 CLI 现均为 `0.4.0-rc.2`（早期误把 `desktop` profile 里 `@deepseek-ai/dsh-subagent-codex` 依赖版本 `0.3.0-rc.4` 当成宿主戳记）：本次真机浏览器验收严格在**临时隔离 `DSH_HOME`** 下进行，未改用户真实 `web`/`desktop` profile（后又在全局 `0.4.0-rc.2` 安装锚点上复测，19 项功能检查全过）。
 
 ## 实测落地补记（2026-12-29，代码已实现并通过组合根 `web` 冒烟）
 

@@ -57,6 +57,9 @@
       - 修复导入预览/确认文案字段 bug：`src/client/api.ts`、`src/client/MemoryCenter.tsx` 改用 `wouldInsert`/`unchanged`/`inserted`/`conflicts.length`，`test/client-ui.test.mjs` 修正 mock 与精确文案断言。
       - 顺手清理：`scripts/smoke-dsh-profile.mjs` 末尾空行与 `[SMOKE PASS]` 文案补提 `web` 场景。
       - 同步双语 `development.md`、`dsh-adapter.md`、`ui-extension-research.md`、双语 `README`、`CHANGELOG.md` 与本 `HANDOFF.md`；提交后刷新 C 盘 `repo-backup-latest.bundle`、增量 bundle 并 verify。
+  12. **本交接文档所在最新提交** `docs: record DSH 0.4.0-rc.2 host compatibility and version-stamp correction`（用户授权 push 后一并代推到 `origin/main`；用 `git log -1 --oneline` 查实际短 hash）：
+      - 重读本机桌面版与全局 CLI 均为 `0.4.0-rc.2`（纠正旧文 `0.3.0-rc.4` 宿主戳记误读），在全局 `0.4.0-rc.2` 安装锚点上实测完整浏览器 E2E 19 项功能检查全过（父进程仅因用户运行中的桌面版自写 `cache/session-search` 报 `realHomeDiffs=2`，与插件无关）。
+      - 同步更正双语 `development.md`、`dsh-adapter.md`、`ui-extension-research.md`、`CHANGELOG.md` 与本 `HANDOFF.md` 中的版本分叉旧说法。
 
 - 接手先跑 `git status -sb` 与 `git log --oneline -10`。后续新提交仍需用户授权才 push（push 走上述云主机代推流程）。
 
@@ -169,7 +172,11 @@
 
 ### 5. 真机隔离冒烟只读摸底结论（进行中，安全红线勿越）
 
-- 本机 DSH 现状：全局 npm CLI 为 **`@deepseek-ai/dsh@0.4.0-rc.1`**（路径 `C:\Users\nomore\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh`，包内带 `src/*.ts` 源码和全部 `@deepseek-ai/dsh-*` 子包 `src`+`lib`）。**更正此前误读**：`~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 里 `desktopVersion: "0.4.0-alpha.1"`，并无 `0.3.0-rc.4`（`0.3.0-rc.4` 只是 `desktop` profile 里 `@deepseek-ai/dsh-subagent-codex` 的依赖版本）；runtime 目录只是桌面自带 Node/pnpm/Python 工具链，官方 `getDshRuntimeVersion()` 取 `dsh-app-boot` 包版本（`0.4.0-rc.1`），`engines.dsh` 预检不会被拦截。插件当前跑在 `0.4.0-rc.1` 宿主上。
+- 本机 DSH 现状（2026-12-29 22:40 按用户提示重读，已推上 GitHub）：**桌面版与全局 npm CLI 均已升级到 `0.4.0-rc.2`**：
+  - 桌面版安装目录 `E:\PACKAGE\DeepSeek.DeepSeekHarnessDesktop`（开始菜单快捷方式 `DeepSeek Harness.lnk` 指向这里，注册表卸载项 `DisplayVersion=0.4.0-rc.2`）；exe FileVersion `0.4.0-rc.2`；`resources\app.asar` 内根包 `package.json` 为 `@deepseek-ai/dsh-desktop@0.4.0-rc.2`（buildCommit `327753d5…`），`dsh/package.json` 为 `@deepseek-ai/dsh-desktop-runtime@0.4.0-rc.2` 且其依赖的 `@deepseek-ai/dsh` 也是 `0.4.0-rc.2`。
+  - 全局 npm CLI `C:\Users\nomore\AppData\Roaming\npm\node_modules\@deepseek-ai\dsh\package.json` 现为 **`0.4.0-rc.2`**（包内同样带 `src`+`lib` 子包），所以我们的脚本用默认全局 `installAnchor` 启动的就是 **`0.4.0-rc.2` 官方组合根**。
+  - **`0.3.0-rc.4` 真相坐实**：它只是 `~/.dsh/profiles/desktop/package.json` 里第三方扩展依赖 `@deepseek-ai/dsh-subagent-codex` 的版本号，不是宿主运行时版本（`~/.dsh/dsh-runtimes/dsh-primary-runtime/runtime.json` 里的 `desktopVersion: 0.4.0-alpha.1` 也是旧工具链清单字段，官方 `getDshRuntimeVersion()` 取 `dsh-app-boot` 包版本）。此前文档里写「本机宿主 runtime 戳记 0.3.0-rc.4」的段落现已全部更正。
+  - **`0.4.0-rc.2` 兼容性已实测**：在全局 `0.4.0-rc.2` 安装锚点上跑 `scripts/smoke-dsh-web-browser.mjs`，`loadProfile` `skippedBundles=[]`（`engines.dsh >=0.4.0-rc.1 <0.5.0` 通过），**19 项功能检查全部通过**（跳过模型设置进记忆中心、CRUD/中文搜索/来源/导入导出/版本冲突/删除、WS 101 全过）。唯一让父进程返回非零的是 `realHomeDiffs=2`：当时桌面版正好在 22:37:56 被用户启动并在运行，自己改写了真实 `~/.dsh/cache/session-search/*.sqlite` 及其 `-wal`——这是我们自己的临时隔离没碰真实库、快照比对忠实捕捉到了用户正在运行的桌面程序写入，属预期行为。**以后在用户桌面版开着的时候跑 E2E，若 `realHomeDiffs` 只含 `~/.dsh/cache/**` 或活动日志类文件变动，先核对是不是运行中的宿主自己写的，不要误判为插件越界。**
 - **官方隔离环境变量**（`@deepseek-ai/dsh-home-paths`）：`DSH_HOME`（覆盖 `~/.dsh`）和 `DSH_AGENTS_HOME`（覆盖 `~/.agents`）。任何隔离冒烟必须**同时**把这两个环境变量指向全新的临时目录，并设 `DSH_TELEMETRY_DISABLED=1`（非空即关闭 OTel 上报；也建议在 overlay 里把 `session-telemetry-otel` 行设为 `disabled: true`）。测试前后对比真实 `~/.dsh` 与 `~/.agents` 的文件元数据（路径+大小+mtime，**不读会话正文**）确认零改动。
 - **官方 profile 机制**（读自全局 DSH `src/args.ts`、`src/plugin.ts`、`src/profile-boot.ts`）：
   - 配置组合顺序：profile `package.json` 的 `dsh.profile.bundles` 各包的 `dsh.bundle.patch` → profile 目录 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch` overlays → telemetry 开关。`prepareProfile` 会往 profile 目录写空根 `cordis.yml`（所以 `--dump-config` 虽“不挂载插件”，也必须在隔离 `DSH_HOME` 下跑！）。
@@ -226,7 +233,7 @@
      ```
    - 注意：日常 `desktop` / `web` profile 本次**完全未改动**；若之后要把插件常驻进用户日常 profile，仍需单独确认目标 profile、第三方中转模型（`api.daaiapi.com`）兼容性（第三方网关可能不支持或改写工具调用）与 pnpm 11/12 store 行为。
 2. **（已完成，2026-12-29）`tools.ts` 中 `scope` 参数描述收紧**：5 个工具 `scope` 描述已统一改为要求普通偏好默认 `workspace`/`project`，只有用户明确要求跨所有项目记住时才传 `global`（契约写入单测并在隔离冒烟断言模型工具数仍 5）。
-3. **（最小 UI/HTTP 部分已完成，2026-12-29）记忆中心与真实 `dsh-web-app` 浏览器组合根验收（alpha.1 下一步主线）**：最小「记忆中心」UI（`sidebar.panellist` + `main` 槽、`dist/client.js` ModuleLoader 产物）与 10 条 owner-only HTTP 路由**已实现并通过 `web` 组合根冒烟**（在真实 `HostConnectionService`/`ClientModuleRegistry` 内存接口上验证）。**下一步要做**：① 用 `0.4.0-rc.1` 官方 `dsh-web-app` 在临时隔离 `DSH_HOME`/`DSH_AGENTS_HOME` 启动带真实 `webServer` 端口（`127.0.0.1` 随机端口，非桌面可见窗口）的服务，挂载插件，验证真实 HTTP socket 上非 owner 403 / owner 200 与 `/plugins` bundle 拉取；② 用无头 Edge/Chrome（先 `Test-Path` 检查路径，禁止弹可见窗口打扰用户）+ Node 26 内置 `WebSocket` 走 CDP 加载页面，验证**“跳过模型设置可进入记忆中心”**（若被 onboarding 弹窗或 `settings.onboarding` 遮挡，按调研方案找官方跳过入口或补挂 `settings.section` 双保险）、侧栏点击进入记忆中心面板、真实点击增改查/来源展开/删除确认/导入预览，并截图或直接断言 DOM 文本；③ 补测宿主组合根下 SQLite 迁移失败保留旧库路径。全程严禁调模型、严禁碰真实 `~/.dsh`（runtime 戳记 `0.3.0-rc.4`）。
+3. **（最小 UI/HTTP 部分已完成，2026-12-29）记忆中心与真实 `dsh-web-app` 浏览器组合根验收（alpha.1 下一步主线）**：最小「记忆中心」UI（`sidebar.panellist` + `main` 槽、`dist/client.js` ModuleLoader 产物）与 10 条 owner-only HTTP 路由**已实现并通过 `web` 组合根冒烟**（在真实 `HostConnectionService`/`ClientModuleRegistry` 内存接口上验证）。**下一步要做**：① 用 `0.4.0-rc.1` 官方 `dsh-web-app` 在临时隔离 `DSH_HOME`/`DSH_AGENTS_HOME` 启动带真实 `webServer` 端口（`127.0.0.1` 随机端口，非桌面可见窗口）的服务，挂载插件，验证真实 HTTP socket 上非 owner 403 / owner 200 与 `/plugins` bundle 拉取；② 用无头 Edge/Chrome（先 `Test-Path` 检查路径，禁止弹可见窗口打扰用户）+ Node 26 内置 `WebSocket` 走 CDP 加载页面，验证**“跳过模型设置可进入记忆中心”**（若被 onboarding 弹窗或 `settings.onboarding` 遮挡，按调研方案找官方跳过入口或补挂 `settings.section` 双保险）、侧栏点击进入记忆中心面板、真实点击增改查/来源展开/删除确认/导入预览，并截图或直接断言 DOM 文本；③ 补测宿主组合根下 SQLite 迁移失败保留旧库路径。全程严禁调模型、严禁碰真实 `~/.dsh`（宿主版本实为 `0.4.0-rc.2`）。
 4. **（需用户拍板，不在无人值守期间做）** 是否把插件常驻安装进用户日常 `web`/`desktop` profile（目标 profile 名、第三方中转网关 `api.daaiapi.com` 工具调用兼容性、pnpm 11/12 store 行为），以及是否授权把本轮本地提交 push 到 GitHub（须走云主机代推）。若未来公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联。
 
 ### 6.1 2026-12-29 本轮新坑与硬件事件记录（接手前必看）
@@ -268,10 +275,10 @@
 7. **Core 导入保留源 `revision`，且导入预览/确认类型字段以 `exchange.ts` 为准**：`ImportPreview` 是 `{ total, wouldInsert, unchanged, conflicts: ImportConflict[] }`，`ImportResult` 是 `{ inserted, unchanged, conflicts: ImportConflict[] }`（没有 `insert`/`skip`/`skipped`）；Core `importJson` 保留源记录原 `revision`（源已改到 v3 导入后就是 3，不是重置为 1），这不是 bug，UI/测试断言要按此契约写。单测 mock 写错会掩盖 UI 字段名 bug，所以关键数据流一定要有一次真实端到端验证。
 8. **Core 库表与迁移错误契约**：`memories` 表主键列名 `memory_id`、正文列 `body`、版本列 `revision`；事件表 `memory_events`；FTS 表 `memory_search`；格式版本在 `PRAGMA user_version`（当前 v4）；热回滚日志文件名后缀 `-journal`（事务回滚完成后应不存在）。迁移前的快照命名是 `<db名>.pre-v3-<uuid>.sqlite`（直接在库文件同目录下）。
 
-### 6.4 用户回来后待拍板的事项（无人值守期间绝不代做）
+### 6.4 用户回来后待拍板的事项（更新：push 已完成）
 
-1. **是否授权 `git push` 到 GitHub**：本地 `main` 领先 `origin/main`（`e2ce396`）3 个提交：`3506c1e`（数据交换/斜杠/fork 切点）、`0647ea1`（记忆中心 UI + 10 HTTP 接口 + `web` 冒烟）、本批收口提交。本机直连 GitHub 被 SNI 阻断，授权后按 §1 的云主机 `git bundle` + `gh` token Basic credential helper 代推流程执行。
-2. **是否安装到用户真实 profile（以及宿主版本升级）**：当前插件 `engines.dsh` 要求 `>=0.4.0-rc.1 <0.5.0`，而本机真实 `~/.dsh` runtime 戳记是 **`0.3.0-rc.4`**（全局 CLI 是 `0.4.0-rc.1`），直接装进 `0.3.0-rc.4` 宿主会因 `workspaceRegistry.resolveBySession` 等接口不匹配失败。若要日常使用，需先确认升级宿主到兼容 `0.4.x`、再获用户明确授权后安装到指定 profile（全库备份/恢复仍只开放斜杠命令；如需在 UI 里做全库备份可另行讨论设计）。
+1. ~~是否授权 `git push` 到 GitHub~~ **已完成（用户明确授权，云主机代推成功）**：`3506c1e`、`0647ea1`、`e9f7ffb` 已通过云主机代推上 GitHub `origin/main`（远端从 `e2ce396` 快进至 `e9f7ffb85733145c38533c48cc17eb68228aa14d`，匿名 `git ls-remote` 核对一致，云主机临时目录与内存 token 已清理，本地 `refs/remotes/origin/main` 已对齐）。紧接着本条文档修正小提交（记录 `0.4.0-rc.2` 兼容性与版本勘误）也已同批推上 `origin/main`（最新哈希以 `git log -1 --oneline` 为准）。
+2. **是否安装到用户真实 profile（版本障碍已排除，只差用户选定目标 profile 并授权）**：桌面版与全局 CLI 均为 **`0.4.0-rc.2`**，满足 `engines.dsh >=0.4.0-rc.1 <0.5.0`，且完整浏览器 E2E 已在 `0.4.0-rc.2` 全局锚点 19/19 通过。剩下唯一要注意的是：真实 `web` profile 挂了 `dsh-remote-plugin`、`dshmarket` 等第三方包；真实 `desktop` profile 挂了约 30 个 bundle（含 Argus/GitHub MCP、`@michengai/*` 系列、agency 多智能体等）且当前正在运行。安装前应让用户选装到 `web` 还是 `desktop`（或新建专用隔离 profile），并经用户明确授权后操作（全库备份/恢复仍只开放斜杠命令）。
 3. **F: 外置盘物理掉盘风险（硬件提醒，非软件项）**：F:/G: 所在金士顿 A400 + ASM1153 USB 硬盘盒在 2026-12-29 19:33 发生过 UASP/LBA 掉盘（19:47 恢复）。建议用户回来方便时把硬盘盒拔下断电 10 秒、直插电脑机身原生 USB 口（勿经扩展坞/前置延长），Windows 若弹「格式化磁盘」提示**绝对不要点格式化**。桌面已留 `外置F盘掉线说明-请先读我.txt`。
 4. 付费模型对话 loop（`scripts/smoke-dsh-llm.mjs` / `verify-real-profile.mjs`）本轮未重跑（模型工具恒为 5 未变），不需要也不应主动发起付费调用。
 
