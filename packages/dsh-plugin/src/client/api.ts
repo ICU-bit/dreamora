@@ -45,11 +45,10 @@ export interface ImportPreviewResultView {
   readonly token: string
   readonly expiresAt: number
   readonly preview: {
-    readonly total?: number
-    readonly insert?: number
-    readonly skip?: number
-    readonly conflict?: number
-    readonly [key: string]: unknown
+    readonly total: number
+    readonly wouldInsert: number
+    readonly unchanged: number
+    readonly conflicts: readonly unknown[]
   }
   readonly breakdown: {
     readonly scopeMismatch: number
@@ -99,7 +98,7 @@ export interface ApiClient {
   }): Promise<ApiOutcome<{ ok: true; text: string; sessionId: string; seq: number }>>
   exportData(input: { sessionId?: string; selector: ScopeSelectorView; format: 'json' | 'markdown' }): Promise<ApiOutcome<{ ok: true; count: number; content: string; filename: string }>>
   previewImport(input: { sessionId?: string; selector: ScopeSelectorView; text: string }): Promise<ApiOutcome<ImportPreviewResultView>>
-  confirmImport(input: { sessionId?: string; token: string }): Promise<ApiOutcome<{ ok: true; result: { inserted: number; skipped: number; conflicts: number } }>>
+  confirmImport(input: { sessionId?: string; token: string }): Promise<ApiOutcome<{ ok: true; result: { inserted: number; unchanged: number; conflicts: readonly unknown[] } }>>
 }
 
 export interface ApiClientOptions {

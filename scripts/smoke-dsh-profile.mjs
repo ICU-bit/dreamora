@@ -270,7 +270,7 @@ async function runParent() {
   assert.ok(summary.runtimeProfiles.some((r) => r.mode === 'install' && r.ok), 'install scenario must pass');
   assert.ok(summary.runtimeProfiles.some((r) => r.mode === 'web' && r.ok), 'web (connection + clientModules) scenario must pass');
   console.log(
-    `[SMOKE PASS] isolated DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} verified: ws + bare profiles, cross-process reboot, and official dsh plugin add/remove lifecycle from packed tarball; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
+    `[SMOKE PASS] isolated DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} verified: ws + bare profiles, cross-process reboot, official dsh plugin add/remove lifecycle from packed tarball, and web (HostConnectionService + ClientModuleRegistry) scenario; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
   );
 }
 
@@ -1996,7 +1996,3 @@ if (argv[0] === '--child') {
 } else {
   await runParent();
 }
-
-
-
-

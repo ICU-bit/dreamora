@@ -150,10 +150,10 @@ function callHost(path: string, body: unknown): Promise<Response> {
 对照 `docs/zh-CN/development.md` alpha.1 验收表 UI 行（“跳过模型设置可进入记忆中心；本地检索编辑与来源展示”）：
 
 - 最小交付面：侧栏 `sidebar.panellist` 项 + `main` 面板（标题“记忆中心 / Dreamora Memory”）；范围切换（当前 workspace / global / project+repoDir）；列表与关键词搜索（调 Core `list`/`search`/`searchWords`）；查看详情与来源原文（复用 `readAuthorizedSource`）；编辑正文/标签（带 `revision` 乐观锁，`REVISION_CONFLICT` 提示刷新）与删除确认（墓碑）；数据管理入口（JSON 导出、导入预览+确认、备份）。**仍然不把这些做成模型工具**。
-- **仍需在真实 `dsh-web-app` 浏览器会话中实测确认的点（源码调研不能替代浏览器实测）**：
-  1. 未配置模型 provider 或首次进入 onboarding 流程时，`sidebar.panellist` / `main` 是否会被 onboarding 全屏/弹窗遮挡（`dsh-client-ui-settings` 声明了 `settings.onboarding` 槽，`dsh-web-app` 有首次引导流程）。若引导挡住了主面板，需要查清宿主「跳过模型设置」的官方跳过入口或把「记忆与数据」同时挂到 `settings.section` 双保险。目前**尚未**在浏览器中验证跳过模型设置链路。
-  2. 宿主对 `./client` bundle 的 sourcemap 缺失容忍度（`dsh-client-modules` README 称无 map 时回退 identity section，首次真机冒烟时确认即可）。
-  3. 本机 `~/.dsh` 运行时戳记为 `0.3.0-rc.4` 而全局 CLI 为 `0.4.0-rc.1`，真机浏览器验收必须在**临时隔离 `DSH_HOME`** 下用 `0.4.0-rc.1` 的 `dsh-web-app` 启动验证，不能改用户真实 `web` profile。
+- **原浏览器实测待确认项（已于 2026-12-29 在完整 `dsh-web-app` + 无头 Edge 端到端中全部实测闭环，见下方第 7–8 条）**：
+  1. 未配置模型 provider 时 onboarding 确实会弹模态遮挡侧栏：第一步「预览版说明」用 `OnboardingModal` 设 `#root.inert=true`；第二步「开始使用」（`settings.models.sign-in` 槽的 `SignInDialog`）直接用 `Modal` 原语而**不设 `#root.inert`**，却仍渲染 `role="dialog" aria-modal="true"` 遮罩挡住真人鼠标。官方跳过链路已实测有效：点第一步「继续」+ 点第二步标题栏关闭按钮（`aria-label="关闭"`），不填 API Key、不发登录请求、不写模型配置，弹窗卸载后真人鼠标点侧栏「记忆中心」正常进入 `main`。无需额外挂 `settings.section`。
+  2. sourcemap 已实测：直接请求 `.js.map` URL 返回 **HTTP 200**（官方 `client-modules` 返回合法 sectioned/identity sourcemap JSON），bundle 正常加载执行 0 异常。
+  3. 本机 `~/.dsh` 运行时戳记为 `0.3.0-rc.4` 而全局 CLI 为 `0.4.0-rc.1`：本次真机浏览器验收严格在**临时隔离 `DSH_HOME`** 下用 `0.4.0-rc.1` 的 `dsh-web-app` 启动验证，未改用户真实 `web` profile。
 
 ## 实测落地补记（2026-12-29，代码已实现并通过组合根 `web` 冒烟）
 
@@ -169,5 +169,5 @@ function callHost(path: string, body: unknown): Promise<Response> {
 5. **Core `searchInput` 上限约束 HTTP `list`**：Core 的 `limit` 上限是 **100**（默认 20）、`query` 上限 1000 字符。HTTP `list` 曾设默认 200 导致 Core 抛 `INVALID_INPUT`，已对齐为 `limit` 1..100 默认 50、`query` ≤1000，并把 `store.search` 抛出的 Core `MemoryError` 映射为真实错误码返回。
 6. **官方 `HostConnectionService` 与 `ClientModuleRegistry` 无 WebServer 也能直接测（已真机组合根实测）**：
    - 后挂载连接服务：插件先 ACTIVE 后执行 `ctx.plugin(connMod, {})`（注意 `connMod.Config({})` 会预包装 volatile config 导致二次 schema 校验报 `cannot contain functions`，**必须传原始 `{}`**），`ctx.get('connection')` 拿到真实 `HostConnectionService` 后，我们插件的 `ctx.inject(['connection'])` 自动把 10 条路由挂上。官方 `createSharedFetchHandler('/api')` + `browserPeer`（owner）/`createPeer({ principal: { kind: 'viewer' } })` 可直接在内存里验证 200/403/404。dispose 插件 loader 条目 fiber 后 10 条路由全部变回官方 404。
-   - `ClientModuleRegistry`（`export default` 的类，`ctx.plugin(ClientModuleRegistry)`）在 loader 条目存在时自动解析 `dsh.client` 与 `exports['./client']`（我们的 `clientPath` 精确指向 `dist/client.js`）。`graph()` 里的 entry `url` 是**文档相对路径** `'plugins/??<pkg>/client.js&rev=<hash>'`（无前导 `/`，且是双问号 `??` combo 查询串），拼成 `http://<host>/${url}` 请求 `fetchBundle` 返回 **200** 与 `text/javascript` 组合脚本正文（构建 bundle 脚本不读 `.map`，所以缺 sourcemap **不影响 bundle 200 分发**，未验证的是单独请求 `.map` URL 的响应）；`POST` 返回 **405**。
-7. **仍必须在真实浏览器验证（未因 `web` 冒烟通过而关闭）**：真实 `dsh-web-app` `webServer` socket 监听端口到 `/api` 与 `/plugins` 的转发、首次未配置模型时 onboarding 弹窗/`settings.onboarding` 槽是否遮挡 `main`（“跳过模型设置进入记忆中心”）、React 点击交互与浏览器下载/文件选择。详见 [`dsh-adapter.md`](dsh-adapter.md) `7 未验证清单。
+   - `ClientModuleRegistry`（`export default` 的类，`ctx.plugin(ClientModuleRegistry)`）在 loader 条目存在时自动解析 `dsh.client` 与 `exports['./client']`（我们的 `clientPath` 精确指向 `dist/client.js`）。`graph()` 里的 entry `url` 是**文档相对路径** `'plugins/??<pkg>/client.js&rev=<hash>'`（无前导 `/`，且是双问号 `??` combo 查询串），拼成 `http://<host>/${url}` 请求 `fetchBundle` 返回 **200** 与 `text/javascript` 组合脚本正文；随后完整 `dsh-web-app` 真实 socket 测试中直接 HTTP GET 对应 `.js.map` URL 也返回 **200**（合法 sectioned sourcemap JSON）；`POST` 返回 **405**。
+7. **真实浏览器验证已闭环（`scripts/smoke-dsh-web-browser.mjs` / `pnpm run smoke:web-browser`，19 项全过）**：完整 `dsh-web-app` 监听端口到 `/api` 与 `/plugins`（含 `.map`）的真实 socket 转发与 owner 鉴权、WebSocket `/api/remote.mux` 101 握手、未配模型时两步跳过引导进入记忆中心（真实鼠标序列 `["继续", "aria:关闭"]`）、React 点击增改查/中文搜索/来源原话/版本冲突横幅/JSON 与 Markdown Blob 真实落盘/文件输入导入预览确认/删除二次确认全部在隔离无头 Edge 中通过。测试期间还修掉了一个真实 UI 字段 bug：导入预览和确认横幅原先误读 `preview.insert`/`preview.skip` 与 `res.result.skipped`/`conflicts`（数组直接插值显示 `[object Object]`），已改为 Core 真实字段 `wouldInsert`/`unchanged` 与 `inserted`/`unchanged`/`conflicts.length` 并同步修正单测 mock。详见 [`dsh-adapter.md`](dsh-adapter.md) §7。

@@ -116,7 +116,7 @@ test('createApiClient sends POST JSON to expected endpoints, handles markdown ex
   /** @type {(input: any, init: any) => Promise<Response>} */
   const fakeFetch = async (input, init) => {
     seen.push({ url: String(input), init })
-    return Response.json({ ok: true, count: 0, memories: [], scopes: [], sessionId: 's1', workspaceDir: '', result: { inserted: 1, skipped: 0, conflicts: 0 }, content: 'x', filename: 'y.md', token: 't', preview: {}, breakdown: {} })
+    return Response.json({ ok: true, count: 0, memories: [], scopes: [], sessionId: 's1', workspaceDir: '', result: { inserted: 1, unchanged: 0, conflicts: [] }, content: 'x', filename: 'y.md', token: 't', preview: { total: 1, wouldInsert: 1, unchanged: 0, conflicts: [] }, breakdown: {} })
   }
   const api = mod.createApiClient({ fetchImpl: fakeFetch, baseUrl: 'http://127.0.0.1:3080/index.html' })
   await api.overview()
@@ -216,8 +216,16 @@ test('MemoryCenterView SSR: renders list/tags/sources/edit/delete/preview/sensit
       ok: true,
       token: 'tok',
       expiresAt: 12345,
-      preview: { insert: 4, skip: 2 },
-      breakdown: { scopeMismatch: 1, differentRecord: 2, eventIdConflict: 1 },
+      preview: {
+        total: 8,
+        wouldInsert: 4,
+        unchanged: 2,
+        conflicts: [
+          { memoryId: 'c-1', reason: 'scope-mismatch' },
+          { memoryId: 'c-2', reason: 'different-record' },
+        ],
+      },
+      breakdown: { scopeMismatch: 1, differentRecord: 1, eventIdConflict: 0 },
       sensitiveRecords: 2,
     },
   }))
@@ -232,6 +240,9 @@ test('MemoryCenterView SSR: renders list/tags/sources/edit/delete/preview/sensit
   assert.ok(richHtml.includes('确认删除'))
   assert.ok(richHtml.includes('确认导入'))
   assert.ok(richHtml.includes('疑似包含密钥'))
+  assert.ok(richHtml.includes('可插入 4 条'), `preview must render Core wouldInsert: ${richHtml}`)
+  assert.ok(richHtml.includes('未变更跳过 2 条'), 'preview must render Core unchanged')
+  assert.ok(richHtml.includes('冲突跳过 2 条'), 'preview must render Core conflicts.length')
 
   // Empty state + SVG icon.
   const emptyHtml = renderToStaticMarkup(React.createElement(mod.MemoryCenterView, { ...baseProps, memories: [] }))

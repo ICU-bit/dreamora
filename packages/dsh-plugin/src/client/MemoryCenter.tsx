@@ -415,7 +415,7 @@ export function MemoryCenterView(props: MemoryCenterViewProps): ReactElement {
           {p.importPreview !== null && (
             <div style={{ ...S.infoBox, marginTop: '10px' }} data-import-preview="true">
               <div>
-                预览结果：可插入 {String(p.importPreview.preview.insert ?? 0)} 条，跳过 {String(p.importPreview.preview.skip ?? 0)} 条
+                预览结果：可插入 {String(p.importPreview.preview.wouldInsert)} 条，未变更跳过 {String(p.importPreview.preview.unchanged)} 条，冲突跳过 {String(p.importPreview.preview.conflicts.length)} 条
               </div>
               <div style={S.subtle}>
                 冲突拆分：跨范围 {p.importPreview.breakdown.scopeMismatch} / 内容不同 {p.importPreview.breakdown.differentRecord} / 事件号冲突{' '}
@@ -714,7 +714,7 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
         setImportPreview(null)
         setBanner({
           kind: 'info',
-          text: `导入完成：新增 ${String(res.result.inserted)} 条，跳过 ${String(res.result.skipped)} 条，冲突 ${String(res.result.conflicts)} 条。`,
+          text: `导入完成：新增 ${String(res.result.inserted)} 条，未变更跳过 ${String(res.result.unchanged)} 条，冲突跳过 ${String(res.result.conflicts.length)} 条。`,
         })
         await refreshList(sessionId, activeSelector)
       } else {
