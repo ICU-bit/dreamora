@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Design](docs/en/development.md#9-release-roadmap-and-platform-scope)
 
-**Current state:** approved design, independent SQLite core in development, not released. This is a planning document. No dates, package releases, or validation results are implied.
+**Current state (2026-12-30):** alpha.1 and alpha.2 capabilities on `main` are implemented and verified in isolated environments (offline tests, full `dsh-web-app` browser E2E, and opt-in real `deepseek-flash` model acceptance), while `beta.1` real-profile user acceptance and public tagged releases remain unshipped. This document states milestone gates and future plans; tables below describe target scope and exit criteria, not release dates. For measured results see the [English README](README.md#verification-summary-windows-node-v26151) or [中文验证矩阵](README.zh-CN.md#实测验证矩阵windowsnode-v26151).
 
 ## v0.1.0 — reliable memory on Windows with DSH
 

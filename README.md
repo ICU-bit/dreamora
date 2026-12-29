@@ -2,65 +2,162 @@
 
 # Dreamora · 如我所梦
 
-**Local-first memory for AI agents, starting with DeepSeek Harness (DSH).**
+**Local-first long-term memory for AI agents — built natively for DeepSeek Harness (DSH).**
 
-[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Development & design](docs/en/development.md) · [简体中文设计稿](docs/zh-CN/development.md) · [Next-session handoff](HANDOFF.md)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Status: alpha.2 in development](https://img.shields.io/badge/status-v0.1.0--alpha.2%20(unreleased)-orange.svg)](ROADMAP.md)
+[![DSH compatibility](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(tested%20on%200.4.0--rc.2)-4C8BF5.svg)](docs/en/dsh-adapter.md)
+[![Node](https://img.shields.io/badge/Node-%3E%3D26-339933.svg?logo=node.js&logoColor=white)](package.json)
+[![Tests](https://img.shields.io/badge/adapter%20tests-63%2F63%20passing-brightgreen.svg)](docs/en/dsh-adapter.md#7-verified-vs-unverified)
+
+[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Adapter Contract & Config](docs/en/dsh-adapter.md) · [设计文档（中文）](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
-## The idea
+Dreamora gives an agent persistent memory across sessions while keeping **projects isolated**, **corrections authoritative**, and **control over model egress in your hands**. It consists of a standalone Node.js SQLite memory core (`@dreamora/core`, schema v4) and a native DSH plugin (`@dreamora/dsh-plugin`) with model tools, a web **Memory Center (记忆中心)** panel, slash commands, and opt-in background model automation. The plugin bundles Core inline via `tsdown` (**zero runtime `dependencies`**, no separately running server or MCP process needed).
 
-AI conversations end. Project decisions, working preferences, and lessons learned should not have to start over in the next session.
+> **Current state (2026-12-30):** **alpha.1 and alpha.2 are implemented on `main` and verified in isolated environments** — offline fake-model tests, full `dsh-web-app` browser E2E, and **real paid-model acceptance with `deepseek-flash`**. **No tagged release, npm package, or marketplace listing exists yet**, and the plugin has **not** been installed into a real user `web`/`desktop` profile for user acceptance. Both background model features are **off by default**.
 
-Dreamora is a planned native DSH plugin with a separate memory core. It aims to give agents relevant context across sessions while respecting project boundaries, keeping corrections authoritative, and giving users control over what leaves their computer.
+![Dreamora Memory Center inside DeepSeek Harness](docs/assets/memory-center.png)
 
-**Design is approved and initial core implementation has started; Dreamora is not released or a complete installable product.** The repository now contains a Node 26 SQLite core and a private DSH adapter package (`packages/dsh-plugin`) that passes synthetic/integration tests (Core 34 passed / 1 skipped, adapter **63/63**, including 26 new alpha.2 tests) and real isolated DSH `0.4.0-rc.2` smoke (`pnpm run smoke:dsh`, 5 scenarios, zero egress, zero real model calls, including official `runPluginCommand` offline install/remove of a packed tarball), plus full `dsh-web-app` + headless Edge human-mouse E2E (`pnpm run smoke:web-browser`, **19/19** checks, `realHomeDiffs=0`). The adapter bundles `@dreamora/core` inline via `tsdown` (zero runtime dependencies, `workspace:*` never shipped) and ships a minimal Memory Center web UI plus 10 owner-only admin routes. **Alpha.2 — both model sources (host-compatible LLM reuse / standalone OpenAI-compatible endpoint), background natural-language auto-extraction, auto-recall injection, rate/budget limits, failure fallback, and `localOnly` workspace exclusion — is implemented and verified end-to-end offline with fake models (`pnpm run smoke:alpha2`, real `dsh-agent-loop` + in-memory fake `LlmAdapter`, zero paid model calls). Both features default to off (`autoExtract: "off"`, `autoRecall: false`), so unenabled profiles issue zero background model requests and zero context injection.** Real paid-model acceptance passed in an isolated environment using `deepseek-flash` (`scripts/smoke-dsh-alpha2-real-model.mjs`: `host` source extracted a synthetic "retain logs for 17 days" rule and a fresh Session 2 answered "17 天" via auto-recall with **0** `dreamora_search` tool calls; `openai` source against real HTTPS `/chat/completions` extracted a coffee-preference memory with exact token usage and metering, **0** diffs in real profile directories). It has not been installed into a real user profile (**coexistence with third-party bundles and real-install user acceptance remain unverified**), and marketplace publishing / release-tarball distribution and a stable public API are not complete. Design links still describe proposed behavior and acceptance goals.
+*Real capture from our headless-Edge E2E test (`pnpm run smoke:web-browser`): Memory Center running inside DSH `0.4.0-rc.2` with scope switching, Chinese search, tag editing, optimistic-lock conflict handling, deletion confirmation, and source provenance.*
 
-## What v0.1.0 aims to deliver
+## Where each milestone stands
 
-| Stage | Proposed capability |
+| Milestone | Scope | Status on `main` |
+| --- | --- | --- |
+| **v0.1.0-alpha.1** | Local library, 3 exact scopes, migration safety, rule-prefix capture, 5 main-agent tools, provenance/revocation, data exchange, Memory Center UI | **Implemented & verified** (unit/integration tests, 5-scenario isolated DSH smoke, official `dsh plugin` pack/install/remove lifecycle, 19/19 browser E2E checks) |
+| **v0.1.0-alpha.2** | Host / OpenAI-compatible model sources, natural-language background extraction, auto-recall injection, rate/budget/privacy guardrails | **Implemented & verified** with offline fake models **and** real paid `deepseek-flash` acceptance (`17 天` cross-session recall with 0 tool calls). Default `off`. |
+| **v0.1.0-beta.1** | Real-install profile acceptance, refined UI for understanding recall and correcting mistakes | **Next** — needs explicit authorization to install into real `web`/`desktop` profile alongside community bundles and run user acceptance |
+| **v0.1.0** | Public stable Windows release | **Planned** — gated on beta.1 acceptance and full clean install/restart/uninstall regression |
+| **Marketplace / distribution** | GitHub Release `.tgz` or npm package + `awesome-dsh-plugin` directory entry (for `dshmarket` and DSH Discover) | **Not done yet** — prebuilt `.tgz` install from a packed tarball is verified |
+
+See [ROADMAP.md](ROADMAP.md) for planned gates beyond `v0.1.0` (inference verification, semantic retrieval, cross-device sync, etc. — none of those later milestones are implemented today).
+
+## What works today
+
+### Memory core and isolation
+- **Three exact scopes:** `workspace` (resolved strictly via host `workspaceRegistry.resolveBySession`, never by mutable `cwd`), `project` (a workspace-contained `repoDir` bound to a persisted opaque UUID), and explicit `global` (`user:$local`, which still requires caller workspace resolution). Cross-workspace access and scope mismatch fail closed.
+- **Local SQLite with durable safety:** WAL storage with FTS5 trigram substring search plus opt-in Chinese query segmentation (`Intl.Segmenter`), versioned manual corrections with optimistic locking (`revision`), atomic tombstone deletion, replay protection, and write-lock/migration rollback. Opening v1/v2/v3 libraries creates and verifies a `.pre-v*` snapshot first and rolls back cleanly on DDL failure.
+- **Provenance with live re-authorization:** Sources are opaque `dsh-session://<sessionId>/<seq>` locators. Reading source text (`dreamora_source` or HTTP `source`) re-checks authorization via `sessionQuery.readEvent` with a post-`await` TOCTOU recheck — refusing fork-inherited prefixes, non-user messages, subagent sessions, and sessions moved out of the workspace.
+
+### For the main agent and for you
+- **5 model tools:** `dreamora_search`, `dreamora_save`, `dreamora_correct`, `dreamora_forget`, `dreamora_source`. Subagents have all 5 hidden via scoped `restrict({ deny })` and blocked at execution time; other plugins' tools are untouched.
+- **Rule-prefix capture (always on when enabled in config):** messages starting with `记住：` or `记一下：` in a main session are stored deterministically (idempotent across forks/replays) without calling any model. Prefixes are configurable.
+- **Memory Center (记忆中心) web UI:** registered in DSH Web sidebar + main slot; lists workspace and global scopes, searches Chinese text, creates/corrects memories, expands verbatim sources, two-step delete confirmation, JSON/Markdown export to browser download, and file-based import preview + confirm. All access goes through **10 owner-only POST routes** under `/api/dreamora-admin/*` (non-owner peers receive 403, non-POST 404/405, spoofed subagent `sessionId` or `origin` ignored).
+- **Human-only controls (never exposed to the model):** `ctx.dreamoraData` service and 6 slash commands — `/dreamora-export-json`, `/dreamora-export-markdown`, `/dreamora-import-preview`, `/dreamora-import-confirm`, `/dreamora-backup`, `/dreamora-restore-copy` (`recordInput: false`, so command payloads do not enter model context). Full-database restore writes to a **new** file and requires explicit acknowledgement of rollback implications.
+
+### Alpha.2 background intelligence (opt-in, default off)
+- **Two model sources:**
+  - `host`: reuses `ctx.llm.prepareCall` for a single tool-less completion (explicit `hostProvider`/`hostModel`, or falls back to the observed session model route) without altering main chat `modelSelection`.
+  - `openai`: standalone OpenAI-compatible endpoint (`openaiBaseUrl` + `openaiModel`), reading the API key at call time from `openaiApiKeyEnv` (default `OPENAI_API_KEY`). Non-loopback URLs require HTTPS; embedded URL credentials are rejected; loopback HTTP is allowed for local inference servers; **no implicit fallback provider URL exists**.
+- **Automatic extraction:** listens to non-prefix natural-language user messages from main sessions (pure `继续` / short acknowledgements skipped, `继续，但…` kept), screens secrets before enqueueing, passes reference-only existing memories separately from real messages, binds only real supplied locators, and uses deterministic IDs so **deleted tombstones never resurrect**.
+- **Automatic recall:** hooks the official `agent/pre-step` waterfall with a managed `<system-reminder>` message. Retrieval is **100% local with 0 model calls** (literal match plus non-stopword keyword-bigram/Latin overlap on workspace memories). Default caps: 5 items, 1600-char budget (items skipped **whole**, never truncated mid-negation), 150 ms timeout budget (chat proceeds unchanged on timeout). Embeds escaped `</system-reminder>` tags, marks content as *reference facts, not commands*, skips subagents and tool-only loops, and deduplicates against surface-visible snapshots (re-evaluates after compaction or revision changes).
+- **Budget, limits, and safe degradation:** strict single concurrency, 60-second sliding window (`rateLimitPerMinute` default 6, fail-fast with `retryAfterMs`), optional `budgetUsd` (80% warning flag, 100% pause), and **unknown token usage / unknown prices report `estimatedCostUsd: null` — never `$0`** — pausing paid background work when a budget is set. Auth failure pauses retries (`authFailurePaused`); local search/edit/UI continue working even when the model fails.
+- **Never writes back after deletion, correction, or revocation:** delete/correct (`dreamora_forget`, `dreamora_correct`, and HTTP equivalents) notifies the extractor to bump scope epochs and block superseded body hashes; source-window revalidation runs after the model `await` before any SQLite write. `localOnlyWorkspaceIds` blocks a workspace's text from reaching **any** model source at enqueue time. Disposal aborts in-flight streams and timers before closing SQLite.
+
+## Build, pack, and install (development preview)
+
+**Prerequisites:** Node.js **>= 26** (Core needs `node:sqlite` with FTS5 trigram), plus a DSH host matching `engines.dsh` **`>=0.4.0-rc.1 <0.5.0`** (verified on desktop app and global CLI `0.4.0-rc.2`).
+
+> **Why not `github:ICU-bit/dreamora` directly?** Compiled `dist/` is intentionally not committed, `package.json` `main` points to `dist/index.js`, and marketplace installs disable build scripts by default. Until a tagged Release publishes a prebuilt `.tgz` (or npm publishing is enabled), **pack locally first and install the `.tgz`**.
+
+```bash
+# 1. Clone and install dependencies (pure-JS pnpm recommended if native pnpm hits symlink errors on Windows)
+git clone https://github.com/ICU-bit/dreamora.git
+cd dreamora
+pnpm install
+
+# 2. Build (produces self-contained host dist/index.js + client dist/client.js, Core inlined)
+pnpm run build
+
+# 3. Pack the self-contained tarball inside packages/dsh-plugin (NOT repo root)
+cd packages/dsh-plugin
+pnpm pack
+# Produces: dreamora-dsh-plugin-0.0.0-development.tgz (~155 KB)
+```
+
+Install into a DSH profile using the **official plugin command** (verified offline in isolated profiles):
+
+```bash
+dsh plugin --profile <profile-name> add /absolute/path/to/dreamora-dsh-plugin-0.0.0-development.tgz
+```
+
+- Official `runPluginCommand` runs `pnpm add`, automatically activates `@dreamora/dsh-plugin` in `dsh.profile.bundles`, and checks `engines.dsh`.
+- Open DSH Web and click **记忆中心** in the sidebar (no API key required to open it or manage memories).
+- Removing the plugin (`dsh plugin --profile <profile-name> remove @dreamora/dsh-plugin`) unregisters its tools, routes, and commands but **leaves the SQLite memory database on disk**.
+
+## Configuring alpha.2 automation
+
+Edit the profile's `cordis.patch.yml` (or plugin config in the host loader) under the `dreamora` entry. **Defaults keep everything off** — if you do nothing here, behavior matches alpha.1 with zero background model calls and zero injected context.
+
+```yaml
+# Minimal host-model setup (reuses your configured DeepSeek/Harness model route):
+- id: dreamora
+  config:
+    databasePath: ""                 # "" = system user-data directory
+    autoExtract: "host"              # "off" (default) | "host" | "openai"
+    hostProvider: "deepseek-official" # optional pair with hostModel; empty = use session route
+    hostModel: "deepseek-flash"       # optional pair with hostProvider
+    autoRecall: true                 # default false; pure local retrieval, 0 recall model calls
+    localOnlyWorkspaceIds: []        # workspace IDs whose messages NEVER go to background models
+    rateLimitPerMinute: 6
+    budgetUsd: 0                     # 0 = no budget cap; e.g. 0.5 enables budget & unknown-cost protection
+    inputPricePerMillion: 0          # set both prices (>0) for accurate budget estimation
+    outputPricePerMillion: 0
+```
+
+For a standalone OpenAI-compatible endpoint (`autoExtract: "openai"`), set `openaiBaseUrl` (e.g. `https://your-endpoint.example/v1` or `http://127.0.0.1:11434/v1` for local Ollama/LM Studio) and `openaiModel`, and export the key under the environment variable named by `openaiApiKeyEnv` (default `OPENAI_API_KEY`). Full field table: [DSH adapter config](docs/en/dsh-adapter.md#6-configuration-config-schema) / [中文配置表](docs/zh-CN/dsh-adapter.md#6-配置项schemastery-config).
+
+## Privacy boundaries (read before enabling model extraction)
+
+- **Unencrypted local files:** SQLite and binding JSON are not encrypted, and scope isolation is a *logical* application boundary — protect file permissions. SQLite exports, Markdown copies, and `.sqlite` backups still contain memory text.
+- **Tombstones vs. old exports:** Deletion removes body, tags, and source links from the live store and leaves a tombstone so re-imports and replays cannot resurrect it. Independent exports/backups made earlier are unaffected, and restoring an old snapshot into a new file can bring deleted facts back (by design, with explicit acknowledgement).
+- **No credentials in memory:** Bodies and tags are screened against secret patterns on rule capture, tools, HTTP, and background extraction candidates alike; matching content is refused, never logged with its secret value.
+- **Background model use is explicit:** With `autoExtract: "host"` or `"openai"`, message text selected for extraction leaves local memory processing for that configured model provider (respecting `localOnlyWorkspaceIds`). Pure `autoRecall` retrieval never calls a model.
+
+## Verification summary (Windows, Node v26.15.1)
+
+All commands below run against **isolated temporary directories** and assert zero changes to real `~/.dsh/profiles`, `~/.dsh/dsh-runtimes`, and `~/.agents` (or, in `smoke:dsh` and browser E2E, full `~/.dsh` / `~/.agents` metadata equality):
+
+| Layer | Command | Result on DSH `0.4.0-rc.2` |
+| --- | --- | --- |
+| Type check & build | `pnpm run typecheck` / `pnpm run build` | 5 `tsc` steps pass (strict + `checkJs` + client); host `dist/index.js` ~176 KB, client ~36.8 KB |
+| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **63/63 pass** (11 files, testing bundled `dist/index.js` & `dist/client.js`) |
+| Real DSH composition root smoke | `pnpm run smoke:dsh` | **5/5 scenarios** (`ws` 43 checks, `bare` 12, `ws-reboot` 10, `install` 9, `web` 20); official `runPluginCommand` offline install/remove; 0 egress |
+| Full browser E2E (real mouse clicks) | `pnpm run smoke:web-browser` | Full `dsh-web-app` + headless Edge **19/19 checks**, onboarding skip, CRUD/search/source/import/export/conflict/delete, WS 101, `realHomeDiffs=0` |
+| Alpha.2 offline real-loop smoke | `pnpm run smoke:alpha2` | Real `dsh-agent-loop` + fake `LlmAdapter`: recall present in model `options.messages`, background extract persisted with locator, 0 external TCP |
+| Alpha.2 real paid-model smoke *(opt-in)* | `DEEPSEEK_API_KEY=... node scripts/smoke-dsh-alpha2-real-model.mjs --confirm-paid` | `deepseek-flash`: `host` source cross-session recall answered **`17 天`** with **0** `dreamora_search` calls; `openai` source against `https://api.deepseek.com/v1/chat/completions` persisted coffee preference with exact usage; 0 real-profile diffs |
+
+*Local package-manager note on our dev machine:* the repo declares `packageManager: pnpm@12.30.1`, but pnpm 12's native binary hit directory symlink `os error 2` during `install` on our Windows test host, so verification used pure-JS `pnpm@10.34.10` (`--config.manage-package-manager-versions=false --config.package-manager-strict=false`). Details in the [adapter doc](docs/en/dsh-adapter.md#local-package-manager-note).
+
+## Repository layout
+
+```
+packages/
+  core/          Standalone SQLite memory core (schema v4, FTS5, versions, tombstones, snapshots, exchange)
+  dsh-plugin/    DSH native plugin: tools, scopes, provenance, HTTP API, React Memory Center UI,
+                 model sources, budget governor, auto-extraction, auto-recall
+scripts/         Reproducible isolated smoke & E2E scripts (offline + opt-in paid model)
+docs/
+  en/            English design overview, adapter contract, UI extension research
+  zh-CN/         简体中文设计稿、适配层契约、UI 扩展调研
+  assets/        Verified screenshots used in docs
+```
+
+## Documentation
+
+| Document | Contents |
 | --- | --- |
-| **v0.1.0-alpha.1** | Local memory, project and workspace boundaries, rule-based capture, manual editing, import/export, recovery, and main-agent memory tools. |
-| **v0.1.0-alpha.2** | Model integration, automatic extraction, and recall with explicit cost and privacy controls. |
-| **v0.1.0-beta.1** | The complete UI, followed by user acceptance in real installation scenarios. |
-| **v0.1.0** | Public stable release after the Windows acceptance scenarios pass. |
+| [Adapter contract & config (English)](docs/en/dsh-adapter.md) · [中文适配层契约](docs/zh-CN/dsh-adapter.md) | Exact scopes, 5 tools, 6 slash commands, HTTP routes, full config table, verified vs. unverified matrix |
+| [Development & design (English)](docs/en/development.md) · [中文设计稿](docs/zh-CN/development.md) | Architecture, memory lifecycle, privacy/model design, roadmap gates, implementation snapshots (alpha.1 / alpha.2) |
+| [UI extension research (English)](docs/en/ui-extension-research.md) · [中文调研](docs/zh-CN/ui-extension-research.md) | Official DSH Web slot/ModuleLoader/client bundle mechanisms and measured findings |
+| [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) | Milestone exit criteria and detailed unreleased implementation log |
+| [Development handoff](HANDOFF.md) | Deep engineering log, environment pitfalls, commit chain, reproducible build notes (Chinese) |
+| [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) | Contribution review, conduct, and vulnerability reporting policy |
 
-These are version gates, not release announcements. Windows is the first validation target; other platforms are designed for but separately verified. Details and open questions are in the [roadmap](ROADMAP.md).
+## Contributing and reporting issues
 
-## What memory could look like
+Issues and focused pull requests are welcome. Before submitting, read [CONTRIBUTING.md](CONTRIBUTING.md) and open an [issue form](https://github.com/ICU-bit/dreamora/issues/new/choose).
 
-Example scenarios for the proposed behavior. Messages below are illustrative; they have not been collected from a real conversation or tested in an installation.
-
-**Keep a project decision within its project.** You decide to use pnpm for `Project A`. In another session opened for `Project A`, your agent can use the authorized decision. Open `Project B`, and the default scope does not carry that decision across.
-
-**Let a correction win.** You ask your agent to forget a decision while a background extraction task is still queued. Once implemented, the proposed behavior is to recheck the latest state before writing and reject the stale write. No cloud service is needed for local rule handling, manual edits, or exports.
-
-**Show where memory came from.** When a memory reaches the model, the proposed interface separates two facts: *it was included in the request* and *the model explicitly cited it*. The first does not prove the second. You can inspect the source and correct or retire a saved memory.
-
-## Privacy is part of the product design
-
-- **Local by default.** The approved baseline puts the SQLite memory library, indexes, queues, and backups in a user data directory outside projects and plugin installations. Ordinary exports exclude raw full chats and credentials. Exports, backups, and database files can still contain private memory; protect them like the original.
-- **Unencrypted SQLite.** Encryption is not planned for the baseline. File permissions are an access boundary, not encryption. Programs or people with sufficient access to your files can read them. Project and workspace isolation is logical, not a security boundary against the host.
-- **Deletion has a boundary.** Deleting a memory removes its content from the primary library and derived stores; cleanup also addresses related history and indexes, with a separate option for stronger erasure. Original conversations, independent backups and exports, and already delivered model context do not disappear automatically. Restoring an old copy or importing old material can bring deleted content back.
-- **External processing requires authorization.** Local operation must remain useful without an API key. Sending selected memories to a chat model and sending dialogue to a background model are separate permissions. The design forbids using a backup model or fallback to widen them.
-
-Read the [privacy and model design](docs/en/development.md#7-model-configuration-cost-and-privacy) for the proposed boundaries. Each nuance matters before sharing memory data.
-
-## Contribute and report issues
-
-Design feedback and focused implementation proposals are welcome. This repository accepts changes through reviewable pull requests and issue reports, and public reports must not carry private memories, credentials, or identifying private data. Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing a change.
-
-- Use the [issue forms](https://github.com/ICU-bit/dreamora/issues/new/choose) for bugs, features, and provider requests. Do not include real memories, private conversations, passwords, API keys, tokens, session files, or identifying private screenshots in a public issue or pull request.
-- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Report a vulnerability using the [security policy](SECURITY.md). It does not currently offer a private email address or private issue channel.
-
-## Project documents
-
-| Document | What it covers |
-| --- | --- |
-| [Development & design overview](docs/en/development.md) | Core boundaries, memory lifecycle, retrieval, privacy, and validation scenarios. |
-| [完整中文设计稿](docs/zh-CN/development.md) | Approved design in Chinese, including proposed rules and trial parameters. |
-| [Roadmap](ROADMAP.md) | Release gates and planned editions through the v1 framework. |
-| [Changelog](CHANGELOG.md) | Preparation status; no release entries yet. |
-| [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) | Participation, conduct, and safe reporting. |
-| [Apache License 2.0](LICENSE) | License for the repository and its contributions. |
+**Never post real memories, private chat logs, API keys, tokens, or identifiable screenshots in public issues or PRs.** Security vulnerabilities are covered by [SECURITY.md](SECURITY.md). All rights reserved under the [Apache License 2.0](LICENSE).

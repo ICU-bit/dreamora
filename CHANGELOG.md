@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-Dreamora · 如我所梦 currently has **no published releases**. The independent SQLite core is in development; there is no installable product, supported plugin or provider compatibility result to announce.
+Dreamora · 如我所梦 currently has **no tagged releases or npm packages published**, though `main` contains a working SQLite core and native DSH plugin (`@dreamora/dsh-plugin`) verified in isolated Windows environments on DSH `0.4.0-rc.2` (see the verification matrix and real-model acceptance notes below). Entries under Unreleased describe implemented work, not a public release commitment.
 
 ## Unreleased — initial core implementation
 

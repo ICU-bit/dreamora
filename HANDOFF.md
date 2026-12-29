@@ -92,6 +92,11 @@
         - `openai` 源：直接对真实 `https://api.deepseek.com/v1/chat/completions`（HTTPS、SSE、include_usage）抽取一句无前缀咖啡偏好（只 append 用户消息、不跑主聊天循环）→ 落库「用户长期只喝手冲深烘黑咖啡，绝对不加糖，也不加任何奶制品。」，input 373 / output 62 tokens，unknownUsageCalls=0，高估估算成本 $0.001242（Phase 1 已完成的抽取成本 $0.001396；整个真实验收实际人民币花费约几分钱以内）。
         - 隔离与卫生：全程 8 次 HTTP 均去 `api.deepseek.com`，非白名单外联 0 次，真实 `~/.dsh/profiles`、`~/.dsh/dsh-runtimes`、`~/.agents` 元数据 **0 差异**，报告 `alpha2-real-model-report.json` 存 C 盘 `dreamora-autonomous-backup\` 且经脚本核验不含 Key 片段，临时目录已清。中英文档 README/development/dsh-adapter/CHANGELOG 已同步把「真实付费模型未验收」更新为已实测通过并保留未测边界（大规模多模型噪声基准、真实 profile 第三方共存未做）。
 
+  16. **更新 GitHub 仓库整个首页与 About 元数据（用户 2026-12-30 指出「页面落后于现在的开发」）**：
+      - 根因：`README.md`/`README.zh-CN.md` 正文大量段落还停在早期「planned / Once implemented / proposed behavior」设计提案口吻，第 17 行是一大段 500 字堆砌测试数字的长段落，无截图、无安装/配置步骤、无验证矩阵；GitHub About 的 `topics` 为空数组。
+      - 本次改动：**完整重写** `README.md` 与 `README.zh-CN.md` 为正式项目主页（徽章、真实 E2E 干净截图 `docs/assets/memory-center.png`（93,511 B，复制自 C 盘备份 `memory-center-e2e.png`）、里程碑现状表、现有能力清单、`pnpm pack` + 官方 `dsh plugin --profile ... add` 安装步骤并说明为何裸 git 地址暂不可装、alpha.2 配置示例、隐私边界、6 层验证矩阵含真实 deepseek-flash 结果、目录与文档导航）；同步更新 `ROADMAP.md` 顶部状态行、`CHANGELOG.md` 顶部说明与本文；脚本校验两份 README 全部相对链接与 GitHub slug 锚点存在。
+      - 通过本机已登录 `gh.exe api`（直连 `api.github.com` 可达）更新 GitHub 仓库 About `description` 与 `topics`（含 `dsh-plugin`、`deepseek-harness`、`local-first` 等 10 个）；README 提交走云主机代推到 `origin/main` 使 GitHub 网页立即生效。
+
 - 接手先跑 `git status -sb` 与 `git log --oneline -10`。后续新提交仍需用户授权才 push（push 走上述云主机代推流程）。
 
 ### 2. 本机环境与可复现构建命令（重要，别用默认 PATH 里的 pnpm 12）
