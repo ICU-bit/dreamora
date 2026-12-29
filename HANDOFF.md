@@ -1,8 +1,27 @@
-# Dreamora · 开发交接｜2026-12-30（最新：alpha.2 代码已推上远端 d7c9b07，且真实付费模型 deepseek-flash 验收通过）
+# Dreamora · 开发交接｜2026-12-30 下班终态（alpha.2 完成、已推送、真实模型验收通过、GitHub 首页已焕新）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
-**当前交接状态（2026-12-29 深夜 alpha.2 批次，本地 commit 前更新）：** 独立 Core 未动（schema 仍 v4，零新增 npm 依赖）；私有适配包 `@dreamora/dsh-plugin` 在 `dc6c1c9`（远端 `origin/main` 在本批 A 授权后已推进至 `d7c9b078b9c51a8dfe666f78fd140af3e330d005`）之上完成 alpha.2 开发（用户指令「先继续开发吧」，**未授权 push、未授权安装到真实 profile、未授权真实付费模型调用**——本次只做本地 `git commit`，绝不 push）：
+## 0. 下班终态快照（2026-12-30 收工写入，下次开会话先看这一节即可）
+
+- **Git 与远端状态**：本次下班交接提交前最后一个代码/文档提交是 `fc9478b`（GitHub 首页焕新）。本下班快照作为一笔纯文档提交补在本地后**同样会代推上 `origin/main`**，下次接手先跑 `git status -sb` 确认 `## main...origin/main` 无 ahead/behind、工作区干净，并用 `git log -1 --oneline` 核对提交。若需独立外部核对，本机 PowerShell 可直连 GitHub REST API（本地直连 github.com git HTTPS 被 SNI 阻断，但 `api.github.com` 可达）：`Invoke-RestMethod https://api.github.com/repos/ICU-bit/dreamora/commits/main` 比对 `.sha`。
+- **今天完成并已在远端闭环的事**：
+  1. **alpha.2 开发完成**（提交 `b29ebba`、`d7c9b07`）：两种模型来源（`host` 复用宿主模型 / `openai` 独立 OpenAI 兼容接口）、后台自然语言自动抽取、自动召回注入、单并发+限流+可选预算（未知用量/单价估算报 `null` 不报 `0`）、`localOnlyWorkspaceIds` 零外发、删除/更正/撤权后阻断迟到写回、墓碑不复活。Core 仍 schema v4，零新增 npm 依赖，模型工具恒 5、斜杠命令恒 6，默认 `autoExtract: "off"`、`autoRecall: false`。
+  2. **真实付费模型验收通过**（用户授权 B，提交 `a25bc12`）：用 `deepseek-flash` 在隔离临时 `DSH_HOME` 实测——`host` 源从 Session 1 抽出「日志保留 17 天」规则，全新 Session 2 靠自动召回答出「17 天。」且 `dreamora_search` 调用为 **0**；`openai` 源直连 `https://api.deepseek.com/v1/chat/completions` 抽出咖啡口味偏好，usage 齐全。真实 `~/.dsh` 配置目录 0 差异，Key 未进代码或报告。报告在 C 盘 `dreamora-autonomous-backup` 的 `alpha2-real-model-report.json`。
+  3. **GitHub 仓库首页和 About 焕新**（提交 `fc9478b`）：完整重写 `README.md`/`README.zh-CN.md` 去掉早期「planned / Once implemented」口吻，加入徽章、真实 E2E 截图 `docs/assets/memory-center.png`、打包与安装指南、alpha.2 配置示例、验证矩阵；`ROADMAP.md` 顶部与 `CHANGELOG.md` 顶部同步；GitHub About 简介与 10 个 topics（含 `dsh-plugin`）已通过 `gh.exe api` 更新生效。远端 README blob SHA 与本地一致已核验。
+  4. **遗留垃圾已清理**：测试残留临时目录已全部清掉，无测试后台 node/Edge 残留进程，本机进程环境变量不含 `DEEPSEEK_API_KEY`。C 盘 `dreamora-autonomous-backup` 中 `repo-backup-latest.bundle` 已刷新至本下班提交并通过 `git bundle verify`。
+
+- **下次接手最先要用户拍板的待办（不要自作主张代做）**：
+  - **C：安装进真实 profile 试用**（`web` 或 `desktop`）：用户尚未授权安装。装前需明确问：① 装哪个 profile；② 是否开启 `autoRecall` 和 `autoExtract`（默认全关）；③ 桌面版当前开着且装有第三方社区插件（`dshmarket` 等），安装或配置变更后需重启宿主加载并做共存观察。卸载不删记忆 SQLite 库。
+  - **D：插件市场上架**：调研已完成（见下文第 16 项前段与 `docs/zh-CN/dsh-adapter.md`）。正式路径：① 在公开仓库 `ICU-bit/dreamora` 发一个预构建 Release（传 `packages/dsh-plugin` 下 `pnpm pack` 产出的 `.tgz`；若要自动跟随更新资格，文件名用不带版本号的固定名放 `releases/latest/download/<固定名>.tgz`，或用带版本名的固定 URL）；② 提 PR 到 `awesome-dsh-plugin/awesome-dsh-plugin`，新增 `data/plugins/ICU-bit__dreamora--packages-dsh-plugin.yml`（**严禁手写 `npm:` 键、不要改 README**），填 `tarball` 字段指向本仓库 Release 的 `.tgz` 下载链接（`url` 用 `https://github.com/ICU-bit/dreamora/tree/main/packages/dsh-plugin`、`category: memory`），合并后约一天内自动进 `dshmarket` 目录、官网和 format-1 catalog。发 PR/Release 属对外动作，必须用户明确点头才执行。
+  - 可选：其他模型与更复杂多轮噪声对话的抽取/召回质量基准；语义向量检索属于 v0.3 规划，未实现。
+
+- **安全提醒（明天有空看一眼）**：
+  - **用户测试用 DeepSeek API Key 在聊天里明文出现过**：本次会话已多次提醒用户去 DeepSeek 开放平台后台吊销/轮换；若用户还没换，明天见面再简短提醒一次（不要把 key 写进任何文件或 git）。
+  - **外置 F 盘（金士顿 A400 + ASM1153 USB 盒）曾在 2026-12-29 晚 UASP 掉盘一次**：桌面留有 `C:\Users\nomore\Desktop\外置F盘掉线说明-请先读我.txt`。建议用户方便时拔下断电 10 秒、直插机身主板原生 USB 口；不跑 chkdsk、不重启 USB hub、绝不格式化。代码已有 C 盘全量 bundle 与 zip 备份兜底。
+
+
+**alpha.2 开发批次详录（历史段落，最终推送与下班状态以第 0 节快照为准）：** 独立 Core 未动（schema 仍 v4，零新增 npm 依赖）；私有适配包 `@dreamora/dsh-plugin` 在 `dc6c1c9`（远端 `origin/main` 在本批 A 授权后已推进至 `d7c9b078b9c51a8dfe666f78fd140af3e330d005`）之上完成 alpha.2 开发（用户指令「先继续开发吧」，**未授权 push、未授权安装到真实 profile、未授权真实付费模型调用**——本次只做本地 `git commit`，绝不 push）：
 - **两种模型来源**（新文件 `src/model-source.ts`）：① `host` 复用宿主 `ctx.llm.prepareCall` 做一次性无工具文本补全（官方 `BlockAssembler` 组块，不改主会话 `modelSelection`）；`hostProvider`/`hostModel` 显式指定或留空回退到轻量 `agent/pre-step` 监听记录到的会话当前模型路由（`lastRouteBySession`）。② `openai` 独立 OpenAI 兼容服务（`openaiBaseUrl`+`openaiModel` 必填）：API Key 仅从环境变量 `openaiApiKeyEnv`（默认 `OPENAI_API_KEY`）读取，URL 非环回强制 `https:`、禁内嵌账密、自动规范到 `/chat/completions`，无任何隐式默认供应商 URL（更不可能指向任何非授权地址）。SSE 与 JSON 响应均支持；usage 缺失一律为 `null` 绝不报 0。
 - **限额/预算/降级治理器**（新文件 `src/model-guard.ts`）：`ModelGovernor` 严格单并发（Promise 链）、60s 滑窗 `rateLimitPerMinute`（默认 6，超限 fail-fast 带 `retryAfterMs` 不睡眠）、可选 `budgetUsd`（80% `budgetWarning80` 标记、100% 暂停；预算开启时用量未知或单价 ≤0 视为未知价，`estimatedCostUsd` 为 `null` 并报 `cost-unknown` 自动暂停）。鉴权失败在 `DreamoraAutoExtractor` 置 `authFailurePaused` 永不自动重试；限流最多重排 1 次；其余模型/超时/解析错误丢弃当批，**本地工具与检索完全不受影响**。
 - **后台自然语言自动抽取**（新文件 `src/auto-extract.ts`）：`session/event` 监听里在「非前缀早退 return」**之前**入队（这是关键，否则自然表达进不来），主会话非继承 `source.kind==='user'` 且 `form===undefined`；纯「继续」/短应答本地跳过、「继续，但…」保留、疑似密钥正文入队前即拒；`localOnlyWorkspaceIds` 工作区**入队前拒绝、绝不外发给任何模型**。模型 prompt 区分 `[#seq]` 真实消息与 `[Ei]` 旧记忆参考（非证据）；候选经 JSON/密钥/长度过滤与规范化去重，`memoryId`/`eventId` 由 scope+正文哈希确定性派生（Core `EVENT_CONFLICT` 与墓碑铁律保证**绝不复活**），locator 只绑真实提供的消息 locator。删除/撤权时经 `notifyMemoryRemoved` 递增 scope epoch 并记录 10 分钟正文哈希黑名单，`dreamora_forget` 与 HTTP 删除经 `onMemoryRemoved` 回调接入；模型返回后**复核 epoch、当前 scope、`sessionQuery.readEvent` 来源窗口仍可读**，删除中的在飞任务绝不写回。卸载时先 `dispose()`（同步 abort 在飞模型 signal、清全部 timer）再关 SQLite。
@@ -19,7 +38,7 @@
 
 **尚未做 / 待用户拍板的事项（接手时不要越权代做）**：
 - **真实付费模型的抽取质量与召回效果验收**（需用户明确指定模型来源和预算额度，严禁 `api.daaiapi.com` 或任何未授权付费接口）；`openai` 源真实远端 HTTPS 服务未连过（只测了本机回环 HTTP）。
-- **alpha.2 新提交是否 `git push`**（未经本轮新授权不得 push；远端 `origin/main` 目前仍是 `dc6c1c9`）。
+- ~~alpha.2 新提交是否 `git push`~~（已于 2026-12-29/30 获用户授权推上远端；最新远端同步哈希以第 0 节快照为准）。
 - **是否安装到真实 `~/.dsh` profile**（`web`/`desktop`）与第三方社区 bundle 共存实测（桌面版 `DeepSeek Harness` 当前正在运行，约 6 个进程，未获授权绝不装）。
 - **插件市场上架**（调研已完成：市场条目来自 `awesome-dsh-plugin` 目录 PR 的 `data/plugins/*.yml`；裸 git 仓库因 `dist/` 不入库且无 `prepare` 不能直接源码安装，推荐 Release 固定名 `.tgz` 配 `tarball` 字段，文件名 `ICU-bit__dreamora--packages-dsh-plugin.yml`，加 `dsh-plugin` topic；均需用户明确授权才对外发 PR/Release）。
 
@@ -32,7 +51,7 @@
 
 - 远端：`https://github.com/ICU-bit/dreamora`。截至 2026-12-28 末次推送前，远端 `origin/main` = `c0fc56d`；本次新增脚本与交接提交后也已由用户授权通过**云主机代推**推上 `origin/main`（用 `git ls-remote` 或远端比对确认最终哈希，本机直连 GitHub push 会 connection reset）。
 - **本机 GitHub 网络事实与已验证代推流程（后续 push 直接照做，别再本机试 IP/hosts）**：本机 DNS 解析 `github.com` 的默认 IP 443 不通，换其他 GitHub IP（如 `140.82.114.4`）TCP 443 虽通但 TLS/HTTPS 阶段超时或被 reset，属 SNI 级阻断；本机无代理端口、无 `~/.ssh`。已验证可行流程：① 本机 `git bundle create <file> origin/main..main`（或 `<旧远端sha>..main`）打增量包，`FileBatchUpload` 上传拿到临时短链 URL；② `manage_environment(action="switch", env_id="vm")` 切到豆包云主机（Linux，可访问 GitHub），匿名 `git clone https://github.com/ICU-bit/dreamora.git` 后 `git fetch <bundle_url>` / `git pull` 快进对齐本地提交；③ 在本机用已登录 `ICU-bit` 的 `gh.exe auth token`（路径 `C:\Program Files\GitHub CLI\gh.exe`）临时取出 token（base64 传参、不落 git config、不打印明文），在云主机 `git push https://github.com/ICU-bit/dreamora.git HEAD:main` 时用 **Basic credential helper**（`username=x-access-token` + token；`Authorization: Bearer <gho token>` extraheader 会 401，勿用）；④ 推完在云主机删临时 clone/bundle，回本机 `manage_environment` 切回 `client:582478:1219772517211514`，执行 `git update-ref refs/remotes/origin/main <远端sha>` 并用 `git ls-remote` 或再次核对确认同步。云主机 `/tmp` 下执行 shell 命令结束后 cwd 会自动重置回会话工作目录，不影响 `/tmp` 内脚本执行。
-- 本地 `main` 提交链（`origin/main` 当前指向 **`e2ce396`**，`c0fc56d` 及更早已全部推至远端；`e238969` 也已推至 `origin/main`）：
+- 本地 `main` 历史提交链（以下为历史记录，`origin/main` 最新位置以第 0 节下班终态快照为准，已包含 alpha.2 全部提交并推至远端）：
   1. **`b47d903`** `docs: sync local test counts and record scope isolation checks`（修正 3 处旧测试计数文档）。
   2. **`9dc4739`** `feat: add synthetic-verified DSH host adapter package`（新增 `packages/dsh-plugin` 源码 9 个 `.ts` + 4 个 `.mjs` 测试 + 配置与 `cordis.patch.yml` 等）。
   3. **`4d13ace`** `docs: record adapter handoff, environment guide, and per-commit HANDOFF rule`（写入“每次本地提交必须同步更新 HANDOFF.md”规则）。
