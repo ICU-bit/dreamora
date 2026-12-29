@@ -392,6 +392,7 @@ async function runChild(mode) {
       import(pathToFileURL(appBootRequire.resolve(pkg)).href);
     const llmNs = await importPeerOfAppBoot('@deepseek-ai/dsh-llm');
     const createUserMessage = llmNs.createUserMessage ?? llmNs.default?.createUserMessage;
+    const createAssistantMessage = llmNs.createAssistantMessage ?? llmNs.default?.createAssistantMessage;
     const ToolCallId = llmNs.ToolCallId ?? llmNs.default?.ToolCallId;
     const { provideCmdline } = await importOfficial('@deepseek-ai/dsh-cmdline');
     const { DSH_LAUNCH_ENVIRONMENT_KEY } = await importOfficial(
@@ -1026,6 +1027,280 @@ async function runChild(mode) {
           });
         }
 
+        // Fork cuts INSIDE an open/interrupted turn (synthetic forked closers, zero model calls).
+        // Never calls session.data.flush(): forkAt retries INVALID_BOUNDARY while official persistence flushes.
+        {
+          const sourceSid = String(h1.agent.session.id);
+          const readSessionEvents = async (sid) => {
+            const o = await sessionQuerySvc.observeSession(String(sid));
+            try {
+              return o.data.snapshotEvents().map((e) => ({ seq: Number(e.seq), type: e.type, data: e.data }));
+            } finally {
+              o[Symbol.dispose]?.();
+            }
+          };
+          const forkAtOpenBoundary = async (at) => {
+            let lastErr;
+            for (let attempt = 0; attempt < 50; attempt++) {
+              const o = await sessionQuerySvc.observeSession(sourceSid);
+              try {
+                const childId = `session-${globalThis.crypto.randomUUID()}`;
+                const data = await o.data.fork(childId, { at, meta: {} });
+                return { childId, data };
+              } catch (e) {
+                lastErr = e;
+                if (String(e?.code ?? '') !== 'INVALID_BOUNDARY') throw e;
+                await sleep(100);
+              } finally {
+                o[Symbol.dispose]?.();
+              }
+            }
+            throw lastErr;
+          };
+
+          const srcEventsBefore = await readSessionEvents(sourceSid);
+          const srcTurn = Math.max(0, ...srcEventsBefore.map((e) => Number(e.data?.turn ?? 0))) + 1;
+          const openStepTag = srcTurn;
+          let closedSourceTurn = false;
+          const closeSourceTurn = () => {
+            if (closedSourceTurn) return;
+            closedSourceTurn = true;
+            try {
+              h1.agent.session.append('step/end', { turn: openStepTag, step: 1 });
+            } catch {
+              // Step may already be closed.
+            }
+            h1.agent.session.append('turn/end', { turn: openStepTag, reason: { kind: 'interrupted' } });
+          };
+          try {
+            h1.agent.session.append('turn/start', { turn: openStepTag });
+            const stepStartEv = h1.agent.session.append('step/start', { turn: openStepTag, step: 1 });
+            const openStepStartSeq = Number(stepStartEv.seq);
+            const openUserText = '记住：未结束turn中的用户指令按切点位置决定是否进入分叉';
+            const openUser = appendUser(h1.agent, openUserText);
+            const openUserSeq = openUser.seq;
+            const pendingToolMsg = createAssistantMessage({
+              content: [{ type: 'tool-call', id: 'call-open-turn-smoke-1', name: 'dreamora_search', arguments: '{"query":"open-turn"}' }],
+              source: { provider: 'deepseek-official', model: 'deepseek-flash' },
+            });
+            const asstEv = h1.agent.session.append(
+              'assistant/message',
+              { turn: openStepTag, step: 1, message: pendingToolMsg, interrupted: true, stream: [] },
+              { surfaceOp: 'append' },
+            );
+            const openTailCutSeq = Number(asstEv.seq);
+            await sleep(80);
+
+            // --- Cut A: at the very end of the open turn (after pending assistant tool-call, before step/end) ---
+            const forkA = await forkAtOpenBoundary(openTailCutSeq);
+            const childAHandle = await agentsReg.createFromData(forkA.data);
+            await ws1.attachSession(String(forkA.data.header.id));
+            try {
+              const childAId = String(forkA.data.header.id);
+              const childASession = childAHandle.agent.session;
+              const inheritedA = Number(childASession.inheritedEventCount);
+              assert.equal(inheritedA, openTailCutSeq + 1, 'cut A inheritedEventCount === openTailCutSeq + 1');
+              assert.equal(childASession.header.origin, undefined);
+              assert.equal(childASession.header.isSeeded, true);
+
+              const evA = await readSessionEvents(childAId);
+              const endSeedA = evA.find((e) => e.type === 'session/end-seed');
+              assert.ok(endSeedA && endSeedA.seq === inheritedA, 'session/end-seed sits at seq === inheritedEventCount');
+              const afterEndSeedA = evA.filter((e) => e.seq > inheritedA);
+              assert.deepEqual(
+                afterEndSeedA.map((e) => e.type),
+                ['tool/result', 'step/end', 'turn/end'],
+                'official openTurnClosers synthesizes unanswered tool/result then step/end then turn/end',
+              );
+              assert.equal(afterEndSeedA[0].data.message.role, 'tool');
+              assert.equal(afterEndSeedA[0].data.message.toolCallId, 'call-open-turn-smoke-1');
+              assert.equal(afterEndSeedA[0].data.message.isError, true);
+              assert.equal(afterEndSeedA[2].data.reason.kind, 'forked');
+              assert.equal(
+                evA.filter((e) => e.type === 'user/message' && e.seq >= inheritedA).length,
+                0,
+                'synthetic closers after open-turn cut NEVER produce a user/message',
+              );
+              record('fork cut A at open-turn tail (unanswered tool call): synthetic tool/result + step/end + turn/end(forked) at seq > inheritedEventCount, zero user/message', {
+                openTailCutSeq,
+                inheritedEventCount: inheritedA,
+              });
+
+              await sleep(80);
+              const dupSearch = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '未结束turn中的用户指令' }));
+              assert.equal(dupSearch.ok, true);
+              assert.equal(
+                dupSearch.memories.filter((m) => m.body === openUserText.slice(3)).length,
+                1,
+                'pre-cut open-turn user message stays captured exactly once after child A seed replay',
+              );
+              const saveA = okValue(await callTool(childAHandle.agent, 'dreamora_save', { body: '开放turn分叉无新消息时保存不带前缀来源' }));
+              assert.equal(saveA.ok, true, JSON.stringify(saveA));
+              const viewA = okValue(await callTool(childAHandle.agent, 'dreamora_search', { query: '开放turn分叉无新消息时保存' }));
+              const itemA = viewA.memories.find((m) => m.memoryId === saveA.memoryId);
+              const childAPrefix = `dsh-session://${encodeURIComponent(childAId)}/`;
+              assert.deepEqual(
+                (itemA.sources ?? []).filter((s) => s.kind === 'message' && String(s.id).startsWith(childAPrefix)),
+                [],
+                'child A lastUserSeq is not polluted by open-turn seed user/message',
+              );
+              record('cut A seed replay neither re-captures inherited open-turn user message nor pollutes child lastUserSeq');
+
+              // Public tool path with explicit inherited-prefix locator: refused cleanly, zero prefix text leaked.
+              const prefixLocA = `${childAPrefix}${openUserSeq}`;
+              const explicitSrcA = await callTool(childAHandle.agent, 'dreamora_source', { memoryId: saveA.memoryId, sourceId: prefixLocA });
+              const explicitValA = explicitSrcA.value ?? explicitSrcA;
+              assert.equal(explicitValA.ok, false, `inherited prefix locator in open-turn fork A must be refused, got ${JSON.stringify(explicitSrcA)}`);
+              assert.ok(!JSON.stringify(explicitSrcA).includes(openUserText.slice(3)), 'open-turn inherited prefix text is never leaked');
+              record('explicit inherited-prefix sourceId in open-turn fork A refused (ok:false) and leaks zero prefix text');
+
+              const postOpenForkText = '记住：开放turn分叉切点后的真人消息正常采集且可读回';
+              const postOpenEv = appendUser(childAHandle.agent, postOpenForkText);
+              assert.ok(postOpenEv.seq >= inheritedA);
+              await sleep(80);
+              const postOpenSearch = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '开放turn分叉切点后的真人消息' }));
+              assert.equal(postOpenSearch.ok, true);
+              const postOpenItem = postOpenSearch.memories.find((m) => m.body === postOpenForkText.slice(3));
+              assert.ok(postOpenItem, 'post-cut message after open-turn fork is rule-captured');
+              assert.ok((postOpenItem.sources ?? []).some((s) => s.id === postOpenEv.locator), 'captured post-cut memory auto-links its post-cut locator');
+              const postOpenSrc = okValue(await callTool(h1b.agent, 'dreamora_source', { memoryId: postOpenItem.memoryId, sourceId: postOpenEv.locator }));
+              assert.equal(postOpenSrc.ok, true);
+              assert.equal(postOpenSrc.text, postOpenForkText, 'post-cut source in open-turn fork reads back verbatim');
+              record('post-cut user message in open-turn fork A is captured normally and source reads back verbatim');
+            } finally {
+              await childAHandle.dispose();
+            }
+
+            // --- Cut B: earlier INSIDE the same open turn (at step/start, BEFORE the open-turn user message) ---
+            const forkB = await forkAtOpenBoundary(openStepStartSeq);
+            const childBHandle = await agentsReg.createFromData(forkB.data);
+            await ws1.attachSession(String(forkB.data.header.id));
+            try {
+              const childBId = String(forkB.data.header.id);
+              const inheritedB = Number(childBHandle.agent.session.inheritedEventCount);
+              assert.equal(inheritedB, openStepStartSeq + 1, 'cut B inheritedEventCount === openStepStartSeq + 1');
+              assert.ok(openUserSeq > openStepStartSeq && openUserSeq < openTailCutSeq, 'open-turn user message lies strictly after cut B');
+
+              const evB = await readSessionEvents(childBId);
+              assert.equal(
+                evB.some((e) => e.type === 'user/message' && e.seq >= Number(openStepStartSeq) + 1 && e.seq <= openTailCutSeq),
+                false,
+                'open-turn user message after cut B is NOT present in fork B inherited prefix',
+              );
+              assert.equal(JSON.stringify(evB).includes(openUserText), false, 'fork B seed contains zero trace of post-cut open-turn user text');
+              const afterEndSeedB = evB.filter((e) => e.seq > inheritedB);
+              assert.deepEqual(afterEndSeedB.map((e) => e.type), ['step/end', 'turn/end'], 'cut B open step without tool calls closes with step/end + turn/end only');
+              assert.equal(afterEndSeedB[1].data.reason.kind, 'forked');
+              await sleep(80);
+              const searchB = okValue(await callTool(h1b.agent, 'dreamora_search', { query: '未结束turn中的用户指令' }));
+              assert.equal(searchB.memories.filter((m) => m.body === openUserText.slice(3)).length, 1, 'cut B fork never captures excluded message');
+              record('fork cut B earlier inside open turn (at step/start before user message): post-cut message excluded from seed and never captured by fork');
+            } finally {
+              await childBHandle.dispose();
+            }
+          } finally {
+            closeSourceTurn();
+            await sleep(80);
+          }
+        }
+
+        // Human-only data exchange & backup surface on REAL DSH session/command runtime (zero model calls).
+        {
+          const dataAdmin = ctx.get('dreamoraData');
+          assert.ok(dataAdmin && typeof dataAdmin.previewImport === 'function', 'dreamoraData Cordis service mounted');
+          const cmdSvc = ctx.get('commands');
+          assert.ok(cmdSvc, 'official commands service mounted in dsh-base');
+          const h1CmdNames = cmdSvc.list(h1.agent).map((c) => c.name).filter((n) => n.startsWith('dreamora-'));
+          assert.equal(h1CmdNames.length, 6, `expected 6 dreamora slash commands, got ${JSON.stringify(h1CmdNames)}`);
+          record('dreamoraData service provided and 6 human-only slash commands registered on official commands service (0 extra model tools)', {
+            commandCount: h1CmdNames.length,
+            modelDreamoraTools: toolsSvc.getAll(h1.agent).filter((t) => t.name.startsWith('dreamora_')).length,
+          });
+
+          const lifecycleEvents = [];
+          const offListen = ctx.on('session/event', (s, e) => {
+            if (String(s.id) === String(h1.agent.session.id) && (e.type === 'command/run' || e.type === 'command/done')) {
+              lifecycleEvents.push(e);
+            }
+          }, { global: true });
+
+          const exportJsonPath = path.join(smokeRoot, 'exports', 'ws1 export.json');
+          mkdirSync(path.dirname(exportJsonPath), { recursive: true });
+          const cmdSignal = new AbortController().signal;
+          try {
+            const exRun = await cmdSvc.execute(h1.agent, `/dreamora-export-json "${exportJsonPath}" workspace`, [], cmdSignal);
+            assert.ok(exRun && exRun.result.kind === 'success', JSON.stringify(exRun));
+            assert.ok(existsSync(exportJsonPath), 'exported JSON file exists on disk');
+            const exportedBundle = JSON.parse(readFileSync(exportJsonPath, 'utf8'));
+            assert.equal(exportedBundle.format, 'dreamora-memory');
+            assert.equal(exportedBundle.sourceScope.id, String(ws1.id));
+            assert.ok(exportedBundle.records.some((r) => r.body === '部署窗口定在周五下午四点'), 'exported JSON contains workspace memory');
+            await sleep(60);
+            assert.deepEqual(lifecycleEvents.map((e) => e.type), ['command/run', 'command/done'], 'real session log recorded command/run and command/done');
+            assert.equal(lifecycleEvents[0].data.args, undefined, 'recordInput:false omits raw args from real command/run event');
+            assert.equal(lifecycleEvents[1].data.kind, 'success');
+            record('slash /dreamora-export-json on real Session store: writes new JSON file, appends log-only command/run+done with recordInput:false', {
+              exportedCount: exportedBundle.records.length,
+            });
+
+            // Existing file never overwritten via slash command.
+            const exAgain = await cmdSvc.execute(h1.agent, `/dreamora-export-json "${exportJsonPath}"`, [], cmdSignal);
+            assert.ok(exAgain && exAgain.result.kind === 'error' && exAgain.result.text.includes('FILE_EXISTS'), JSON.stringify(exAgain));
+            record('slash export refuses to overwrite an existing file (FILE_EXISTS)');
+
+            // Preview -> confirm on same scope: inserts 0 (all unchanged), token consumed once.
+            const prevRun = await cmdSvc.execute(h1.agent, `/dreamora-import-preview "${exportJsonPath}" workspace`, [], cmdSignal);
+            assert.ok(prevRun && prevRun.result.kind === 'success', JSON.stringify(prevRun));
+            const tokMatch = /\/dreamora-import-confirm ([0-9a-f-]+)/u.exec(prevRun.result.text);
+            assert.ok(tokMatch && tokMatch[1], 'preview output contains confirm command with token');
+            const confRun = await cmdSvc.execute(h1.agent, `/dreamora-import-confirm ${tokMatch[1]}`, [], cmdSignal);
+            assert.ok(confRun && confRun.result.kind === 'success' && confRun.result.text.includes('实际新增 0'), JSON.stringify(confRun));
+            const replayConfirm = await cmdSvc.execute(h1.agent, `/dreamora-import-confirm ${tokMatch[1]}`, [], cmdSignal);
+            assert.ok(replayConfirm && replayConfirm.result.kind === 'error', 'consumed preview token cannot be used twice');
+            record('slash /dreamora-import-preview + /dreamora-import-confirm on real store: idempotent 0-insert re-import and single-use token');
+
+            // Subagent executing slash export is refused without throwing and writes nothing.
+            const subExportPath = path.join(smokeRoot, 'exports', 'sub-should-not-exist.json');
+            const subCmdRun = await cmdSvc.execute(sub.agent, `/dreamora-export-json "${subExportPath}"`, [], cmdSignal);
+            assert.ok(subCmdRun && subCmdRun.result.kind === 'error' && subCmdRun.result.text.includes('NOT_MAIN_SESSION'), JSON.stringify(subCmdRun));
+            assert.equal(existsSync(subExportPath), false);
+            record('subagent invoking slash export gets NOT_MAIN_SESSION error result (no throw, no file written)');
+
+            // Cross-scope (workspace export -> global target) preview/confirm: scope-mismatch, 0 inserted into global.
+            const prevGlobal = await cmdSvc.execute(h1.agent, `/dreamora-import-preview "${exportJsonPath}" global`, [], cmdSignal);
+            assert.ok(prevGlobal && prevGlobal.result.kind === 'success' && prevGlobal.result.text.includes('跨范围不符'), JSON.stringify(prevGlobal));
+            const tokGlobal = /\/dreamora-import-confirm ([0-9a-f-]+)/u.exec(prevGlobal.result.text);
+            assert.ok(tokGlobal && tokGlobal[1]);
+            const confGlobal = await cmdSvc.execute(h1.agent, `/dreamora-import-confirm ${tokGlobal[1]}`, [], cmdSignal);
+            assert.ok(confGlobal && confGlobal.result.kind === 'success' && confGlobal.result.text.includes('实际新增 0'), JSON.stringify(confGlobal));
+            const globalSearchAfter = okValue(await callTool(h1.agent, 'dreamora_search', { scope: 'global', query: '部署窗口' }));
+            assert.deepEqual(globalSearchAfter.memories, [], 'scope-mismatched import never leaks workspace memory into global scope');
+            record('cross-scope JSON import (workspace export -> global) reports scope-mismatch and inserts 0 into global scope');
+
+            // Full-store backup + non-destructive restore copy via slash commands.
+            const backupSqlite = path.join(smokeRoot, 'manual-backups', 'full.sqlite');
+            const restoredSqlite = path.join(smokeRoot, 'manual-backups', 'copy.sqlite');
+            mkdirSync(path.dirname(backupSqlite), { recursive: true });
+            const bakRun = await cmdSvc.execute(h1.agent, `/dreamora-backup "${backupSqlite}"`, [], cmdSignal);
+            assert.ok(bakRun && bakRun.result.kind === 'success' && existsSync(backupSqlite), JSON.stringify(bakRun));
+            const restRun = await cmdSvc.execute(h1.agent, `/dreamora-restore-copy "${backupSqlite}" "${restoredSqlite}"`, [], cmdSignal);
+            assert.ok(restRun && restRun.result.kind === 'success' && existsSync(restoredSqlite), JSON.stringify(restRun));
+            assert.ok(statSync(restoredSqlite).size > 0, 'restored copy is non-empty');
+            record('slash /dreamora-backup and /dreamora-restore-copy on real store produce verified non-empty snapshots without replacing live DB');
+
+            // Programmatic admin API also fail-closes on bad target path.
+            const badPathRes = dataAdmin.backupDatabase({
+              sessionId: String(h1.agent.session.id),
+              origin: undefined,
+              destination: path.join(smokeRoot, 'no-such-parent-dir', 'x.sqlite'),
+            });
+            assert.equal(badPathRes.ok, false);
+            record('programmatic dreamoraData.backupDatabase rejects non-existing parent directory cleanly (fail closed)');
+          } finally {
+            if (typeof offListen === 'function') offListen();
+          }
+        }
+
         // Session disposal behavior for dreamora_source (live session gone from `sessions` store, JSONL persisted).
         await h1.dispose();
         const afterDispose = okValue(
@@ -1082,6 +1357,25 @@ async function runChild(mode) {
           await bareSub.dispose();
         }
         record('bare dsh-base without workspaceRegistry: plugin ACTIVE, 5 tools registered, scope calls fail closed SCOPE_UNAVAILABLE, rule capture no-op, subagent still masked');
+
+        // Data exchange service & slash commands are also fail-closed when workspaceRegistry is missing.
+        const bareAdmin = ctx.get('dreamoraData');
+        assert.ok(bareAdmin, 'dreamoraData service present in bare profile');
+        const bareExport = bareAdmin.exportJson({ sessionId: String(main.agent.session.id), selector: { kind: 'workspace' } });
+        assert.equal(bareExport.ok, false);
+        assert.equal(bareExport.code, 'SCOPE_UNAVAILABLE');
+        const bareCmdSvc = ctx.get('commands');
+        if (bareCmdSvc) {
+          const bareCmdRes = await bareCmdSvc.execute(
+            main.agent,
+            `/dreamora-export-json "${path.join(smokeRoot, 'bare-should-not-exist.json')}"`,
+            [],
+            new AbortController().signal,
+          );
+          assert.ok(bareCmdRes && bareCmdRes.result.kind === 'error' && bareCmdRes.result.text.includes('SCOPE_UNAVAILABLE'), JSON.stringify(bareCmdRes));
+          assert.equal(existsSync(path.join(smokeRoot, 'bare-should-not-exist.json')), false);
+        }
+        record('bare profile: dreamoraData export and slash export fail closed with SCOPE_UNAVAILABLE and write no file');
       } finally {
         await main.dispose();
       }

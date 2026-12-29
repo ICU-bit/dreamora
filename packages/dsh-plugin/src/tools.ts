@@ -52,7 +52,9 @@ const scopeParams = {
   scope: {
     type: 'string',
     enum: ['workspace', 'project', 'global'],
-    description: 'Exact scope to use: workspace (default), project (requires repoDir), or global (explicit cross-project user preferences only).',
+    description:
+      'Exact scope to use: workspace (default; also use for ordinary user preferences) or project (requires repoDir). ' +
+      'Pass global ONLY when the user explicitly asks to remember across all projects/workspaces.',
   },
   repoDir: {
     type: 'string',

@@ -17,7 +17,17 @@ import { ScopeResolver } from './scope.js'
 import { readAuthorizedSource } from './source.js'
 import { findSensitiveReason, normalizeTags, bodyValidationError } from './security.js'
 import { TOOL_NAMES, createDreamoraTools } from './tools.js'
+import { createDreamoraDataAdmin } from './exchange.js'
+import type { DreamoraDataAdmin } from './exchange.js'
+import { registerDataCommandsLifecycle } from './commands.js'
 import type { SessionQueryLike, WorkspaceRegistryLike } from './types.js'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Programmatic host/UI data-exchange service (export/preview-confirm import/backup/restore copy). */
+    readonly dreamoraData?: DreamoraDataAdmin
+  }
+}
 
 export const name = 'dreamora'
 // Only hard-require `tools`: official dsh-base mounts `tools` and `sessionQuery`, while `workspaceRegistry`
@@ -192,7 +202,14 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       }
     }, { global: true })
 
+    // Human-only data exchange / backup surface: exposed via the `dreamoraData` host service and optional
+    // slash commands (log-only, never model tools, never send data to the model context).
+    const dataAdmin = createDreamoraDataAdmin({ store, resolver })
+    ctx.provide('dreamoraData', dataAdmin)
+    registerDataCommandsLifecycle(ctx, dataAdmin)
+
     ctx.effect(() => () => {
+      dataAdmin.clearPending()
       lastUserSeq.clear()
       try {
         store.close()
@@ -228,6 +245,33 @@ export {
 }
 export { parseMessageLocator } from './locator.js'
 export { isWithinDirectory } from './scope.js'
+export {
+  createDreamoraDataAdmin,
+  IMPORT_PREVIEW_TTL_MS,
+  MAX_PENDING_IMPORTS,
+  resolveNewExportTarget,
+} from './exchange.js'
+export type {
+  DreamoraDataAdmin,
+  DreamoraDataAdminDeps,
+  PreviewImportResult,
+  ConfirmImportResult,
+  ExportDataResult,
+  ExportFileResult,
+} from './exchange.js'
+export {
+  DATA_COMMAND_NAMES,
+  tokenizeCommandInput,
+  parseScopeArgs,
+  createDataCommandDefinitions,
+  registerDataCommandsLifecycle,
+} from './commands.js'
+export type {
+  DataCommandDefinition,
+  DataCommandInvocation,
+  DataCommandResult,
+  CommandRuntimeLike,
+} from './commands.js'
 export type {
   Failure,
   RequestedScopeKind,

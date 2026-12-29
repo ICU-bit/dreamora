@@ -1,15 +1,15 @@
-# Dreamora · 开发交接｜2026-12-28（Core + DSH 适配层：合成测试 + 真实 0.4.0-rc.1 隔离冒烟 + 官方安装/卸载 + 真 fork 继承前缀边界 + 真实 DeepSeek 模型对话 loop 验收全过）
+# Dreamora · 开发交接｜2026-12-29（在既有 Core/适配器/真模型 loop 验收基础上，新增 scope 描述收紧 + 人工数据交换/备份恢复宿主接口与 6 斜杠命令 + 开放 turn 内 fork 切点边界验证 + `dsh-web-app` UI 扩展机制源码调研）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
-**当前交接状态：独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）已通过全部合成测试（单测直接跑 tsdown 打包后的单文件 `dist/index.js`）与类型检查，并在临时隔离 `DSH_HOME` 下通过了真实 DSH `0.4.0-rc.1` 组合根冒烟（含真实 `WorkspaceRegistry`、跨进程重启、真 Session store 上的 fork 继承前缀端到端边界 5 项检查）、官方 `dsh plugin` 底层安装器 `runPluginCommand` 离线安装/卸载全链路验收，以及**真实 DeepSeek 模型（`deepseek-official` / `deepseek-flash`，API Key 路由）端到端对话 loop 验收**（模型主动调 `dreamora_search`/`dreamora_save`/`dreamora_source`/`dreamora_forget`，非前缀消息由模型自行保存、新会话 recall、跨进程**不提示工具** recall 成功、来源原话逐字回读、墓碑删除后搜不到，真实 `~/.dsh`/`~/.agents` 元数据 0 差异、临时目录全部自动物理清理）。适配器 `tsdown` 单文件内联打包、运行时零 `dependencies`。历史 7 笔提交与本次新提交均已用 **git bundle + 云主机代推** 推到 GitHub `origin/main`（本机直连 GitHub HTTPS 被 SNI 级阻断，切勿在本机反复直推）。未写入用户真实 `~/.dsh` / `~/.agents`。**
+**当前交接状态（2026-12-29 收口）：** 独立 Core 稳定；私有适配包 `@dreamora/dsh-plugin`（`packages/dsh-plugin`）本轮新增 ① 5 个工具 `scope` 参数描述收紧（普通偏好默认 `workspace`/`project`，仅用户明确要求跨项目时才传 `global`）；② 人工数据交换与备份恢复层（`src/exchange.ts` + `src/commands.ts`）：`dreamoraData` Cordis 宿主服务 + 6 个斜杠命令（JSON 导出、Markdown 导出、导入预览、导入确认、全库备份、非破坏恢复副本），**刻意不注册为模型工具**，导入走单次 10 分钟预览令牌 + Core 只增不覆盖/墓碑优先事务，恢复只物化独立新 `.sqlite` 副本绝不替换活库；③ 补测了 fork 切在**开放/中断 turn 中间**的两个切点边界（含官方 `openTurnClosers` 合成收尾事件位置与 `lastUserSeq`/重复采集防线）；④ 完成 `dsh-web-app` UI 扩展机制源码级调研并写入双语 `docs/*/ui-extension-research.md`。全套 `typecheck` 与 `pnpm test` 通过（Core 35 项：34 过 1 POSIX 跳过；适配器 **22** 项全过），隔离 `smoke:dsh` exit 0（`ws` **43** / `bare` **12** / `ws-reboot` **10** / `install` **9** 项检查全过，0 网络、0 模型调用、真实 home 0 差异）。**本轮提交仅做本地 `git commit`（同时把 git bundle 存到 C 盘备份目录），未经用户授权不 push**；未写入用户真实 `~/.dsh`/`~/.agents` profile 或真实记忆库，未跑付费模型调用（`verify-real-profile.mjs` 未重跑）。历史已推远端链与代推流程见下。**
 
 **下次从这里开始（按顺序读）：**
 1. 本文档本节（最新状态 + 环境复现 + 坑表 + 真机冒烟结果与剩余边界）。
-2. `docs/zh-CN/dsh-adapter.md`（英文 `docs/en/dsh-adapter.md`）：适配层完整契约、5 个工具、三种 scope、来源撤权规则、合成/真机冒烟验证矩阵与未验证项。
-3. `packages/dsh-plugin/src/index.ts`（入口 `apply` / 硬 `inject = ['tools']` + 动态 `ctx.get` / 生命周期）、`scope.ts`、`source.ts`、`tools.ts`、`security.ts`，以及真机冒烟脚本 `scripts/smoke-dsh-profile.mjs`。
+2. `docs/zh-CN/dsh-adapter.md`（英文 `docs/en/dsh-adapter.md`）：适配层完整契约、5 个工具、三种 scope、`3.1 人工数据交换与备份恢复`、来源撤权规则、合成/真机冒烟验证矩阵与未验证项；`docs/zh-CN/ui-extension-research.md`（英文同名在 `docs/en/`）：`dsh-web-app` UI 扩展机制与最小记忆中心落地方案。
+3. `packages/dsh-plugin/src/index.ts`（入口 `apply` / 硬 `inject = ['tools']` + 动态 `ctx.get` / 生命周期）、`scope.ts`、`source.ts`、`tools.ts`、`security.ts`、`exchange.ts`、`commands.ts`，以及真机冒烟脚本 `scripts/smoke-dsh-profile.mjs`。
 
-### 1. Git 基线与提交链（截至 2026-12-28 本次交接提交前）
+### 1. Git 基线与提交链（截至 2026-12-29 本轮本地提交）
 
 - 远端：`https://github.com/ICU-bit/dreamora`。截至 2026-12-28 末次推送前，远端 `origin/main` = `c0fc56d`；本次新增脚本与交接提交后也已由用户授权通过**云主机代推**推上 `origin/main`（用 `git ls-remote` 或远端比对确认最终哈希，本机直连 GitHub push 会 connection reset）。
 - **本机 GitHub 网络事实与已验证代推流程（后续 push 直接照做，别再本机试 IP/hosts）**：本机 DNS 解析 `github.com` 的默认 IP 443 不通，换其他 GitHub IP（如 `140.82.114.4`）TCP 443 虽通但 TLS/HTTPS 阶段超时或被 reset，属 SNI 级阻断；本机无代理端口、无 `~/.ssh`。已验证可行流程：① 本机 `git bundle create <file> origin/main..main`（或 `<旧远端sha>..main`）打增量包，`FileBatchUpload` 上传拿到临时短链 URL；② `manage_environment(action="switch", env_id="vm")` 切到豆包云主机（Linux，可访问 GitHub），匿名 `git clone https://github.com/ICU-bit/dreamora.git` 后 `git fetch <bundle_url>` / `git pull` 快进对齐本地提交；③ 在本机用已登录 `ICU-bit` 的 `gh.exe auth token`（路径 `C:\Program Files\GitHub CLI\gh.exe`）临时取出 token（base64 传参、不落 git config、不打印明文），在云主机 `git push https://github.com/ICU-bit/dreamora.git HEAD:main` 时用 **Basic credential helper**（`username=x-access-token` + token；`Authorization: Bearer <gho token>` extraheader 会 401，勿用）；④ 推完在云主机删临时 clone/bundle，回本机 `manage_environment` 切回 `client:582478:1219772517211514`，执行 `git update-ref refs/remotes/origin/main <远端sha>` 并用 `git ls-remote` 或再次核对确认同步。云主机 `/tmp` 下执行 shell 命令结束后 cwd 会自动重置回会话工作目录，不影响 `/tmp` 内脚本执行。
@@ -33,7 +33,12 @@
      - 新增 `scripts/smoke-dsh-llm.mjs`（真实模型对话 loop 冒烟脚本，支持默认 API Key 模式、`--dry-run` 纯离线自检、`--account` 账户浏览器授权登录模式）与更新本 `HANDOFF.md`，**不改适配器运行时代码与根 `package.json`**。
      - 已在隔离 `DSH_HOME`/`DSH_AGENTS_HOME` 下用 `DEEPSEEK_API_KEY`（`deepseek-official` / `deepseek-flash`）实测 4 组真实模型回合全过；`--dry-run`、`typecheck`、离线 `smoke:dsh` 均 exit 0；真实 home 元数据差异 0，临时目录物理清理。
      - 详细结果、模型行为发现与复现命令见第 3 节第 7 组坑与第 6 节。
-- 接手先跑 `git status -sb` 与 `git log --oneline -8`。后续新提交仍需用户授权才 push（push 走上述云主机代推流程）。
+  9. **本交接文档所在最新提交** `feat: add human-only data exchange commands and open-turn fork boundary checks`（用 `git log -1 --oneline -- HANDOFF.md` 查实际短 hash）：
+     - 代码：`src/tools.ts` 收紧 `scope` 描述；新增 `src/exchange.ts`（`createDreamoraDataAdmin`）、`src/commands.ts`（6 斜杠命令 + 动态 `commands` 生命周期），修改 `src/index.ts`（`ctx.provide('dreamoraData', dataAdmin)`、`registerDataCommandsLifecycle`、卸载先 `clearPending()` 再关库、re-export 管理与命令接口）。运行时仍 0 外部 `dependencies`（`@dreamora/core` 继续内联进 `dist/index.js`），模型工具数保持 5。
+     - 测试：新增 `packages/dsh-plugin/test/data-exchange.test.mjs`（8 项全过，适配器总测试数 14 → 22）；扩展 `scripts/smoke-dsh-profile.mjs`（`ws` 增 8 项数据交换检查 + 5 项开放 turn 内 fork 切点检查共 30 → 43；`bare` 增 1 项无工作区时数据交换 fail-closed 检查 11 → 12）。
+     - 文档：同步 `docs/zh-CN/dsh-adapter.md`、`docs/en/dsh-adapter.md`（顺带修正旧文 `security-locator` 6→5 项笔误与 bundle/tarball 体积）、`docs/zh-CN/development.md`、`docs/en/development.md`、`CHANGELOG.md`，新增 `docs/zh-CN/ui-extension-research.md` 与 `docs/en/ui-extension-research.md`，并更新本 `HANDOFF.md`。
+     - **本次提交未 push**（等用户回来授权后再走云主机代推；C 盘备份目录已存有对应 `repo-backup-<shortHash>.bundle` 兜底）。
+- 接手先跑 `git status -sb` 与 `git log --oneline -10`。后续新提交仍需用户授权才 push（push 走上述云主机代推流程）。
 
 ### 2. 本机环境与可复现构建命令（重要，别用默认 PATH 里的 pnpm 12）
 
@@ -65,7 +70,7 @@
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false test
   & 'C:\Program Files\nodejs\node.exe' $pnpmCjs --config.manage-package-manager-versions=false run smoke:dsh
   ```
-  最后一次实测（本次交接提交前）：`typecheck` exit 0；Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**；适配器 **14 项全过（0 失败 0 跳过，直接跑打包后的 `dist/index.js`）**；`smoke:dsh` exit 0（父进程先打出 **63,550 字节** tarball；4 个子进程场景全过：`ws` **30** 项检查/24 工具（含 5 项真 fork 继承前缀检查）、`bare` 11 项/29 工具、`ws-reboot` 10 项/跨进程持久化与来源逐字回读、`install` 9 项/官方 `runPluginCommand` 离线安装卸载全链路；各子进程 boot 约 3.9–4.1 秒，网络尝试均为 0，pnpm 孙进程 preload TCP 拦截 0 命中，真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异，临时目录自动清理）。
+  最后一次实测（2026-12-29 本轮本地提交前）：`typecheck` exit 0；`build` exit 0（`dist/index.js` 103,796 B，`.map` 195,660 B）；`pnpm test` exit 0：Core **35 项（34 过、0 失败、1 个 POSIX 跳过）**，适配器 **22 项全过（0 失败 0 跳过，5 个测试文件全部直接跑打包后的 `dist/index.js`）**；`node scripts/smoke-dsh-profile.mjs` exit 0（`pnpm pack` tarball **85,043 字节**；4 个子进程场景全过：`ws` **43** 项检查/24 工具（含 5 项干净切点 fork 检查 + 5 项开放 turn 内切点 fork 检查 + 8 项真机数据交换检查）、`bare` **12** 项/29 工具、`ws-reboot` 10 项/跨进程持久化与来源逐字回读、`install` 9 项/官方 `runPluginCommand` 离线安装卸载全链路；各子进程 boot 约 2.8–3.4 秒，网络尝试均为 0，pnpm 孙进程 preload TCP 拦截 0 命中，真实 `~/.dsh` 与 `~/.agents` 元数据 0 差异，临时目录自动清理）。**注意**：跑 `node scripts/smoke-dsh-profile.mjs` 前也要保证 `$shimDir`（pnpm 10 shim）在 `PATH` 且 `SMOKE_PNPM_CJS` 指向纯 JS `pnpm.cjs`（脚本内部 spawn `pnpm pack` 与官方 `runPluginCommand`）。
 - 包依赖与打包注意：`autoInstallPeers` 已统一关闭（`pnpm-lock.yaml` 里 `settings.autoInstallPeers: false`）。`packages/dsh-plugin` 所有编译期 peer 依赖以精确 `0.4.0-rc.1` 显式写在 `devDependencies`（另含 `@dreamora/core: workspace:*` 与 `tsdown: 0.23.13`），构建时全部内联或外置，**安装产物没有任何运行时 `dependencies`**。改依赖安装时**务必带 `--config.auto-install-peers=false`**。`package.json` 的 `engines.dsh` 声明为 `>=0.4.0-rc.1 <0.5.0`。
 - 手动打包命令（如需单独打出 `.tgz` 安装测试）：在 `packages/dsh-plugin` 目录执行（**不要在仓库根目录 pack**，根包名是 `dreamora` 会把整个 monorepo 打进去）：
   ```powershell
@@ -159,10 +164,10 @@
 - **父进程安全护栏与打包**：快照真实 `~/.dsh` 与 `~/.agents` 的文件元数据（仅路径/类型/size/mtimeMs，**从不读文件内容**，不跟随 junction），断言冒烟前后元数据完全一致（0 差异才判 PASS，放在 `finally` 中即使子进程失败也强制比对）。先用 `pnpm pack`（`cwd: packages/dsh-plugin`）打出 tarball 到 `smokeRoot/pack`，再给 4 个子进程注入全新临时 `DSH_HOME`（`install` 模式用独立的 `dsh-home-install`）、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED=1`、删除凭据 env、`cwd` 设为临时目录，并传 `SMOKE_PLUGIN_TARBALL` 与 `SMOKE_PNPM_CJS`。
 - **子进程断网与硬隔离**：启动前校验 `DSH_HOME`/`DSH_AGENTS_HOME` 位于临时 `SMOKE_ROOT` 下；patch `fetch`/`http.request`/`https.request`/`net.Socket.prototype.connect`/`net.connect`/`tls.connect` 拒绝所有 TCP 出站并记录次数（放行本地命名管道 IPC），断言 `networkAttempts.length === 0`。
 - **4 个子进程场景（全部真实 DSH `0.4.0-rc.1` `loadProfile` + `createRuntimeResolution` + `boot` + `PluginPackages` + `auditStartupEntries`）**：
-  1. `ws`（junction 链接 + `dsh-base` + overlay 插入 `workspace` 行）：**30 项检查全过**（原 25 项 + 新增 5 项真 fork 继承前缀检查），主会话 24 工具（5 个 Dreamora + 19 个官方），真 `WorkspaceRegistry`、真子智能体 mask、规则采集、`dreamora_source` 回读、跨工作区隔离、project scope、密钥拒绝、`detachSession` 撤权恢复、真 fork 继承前缀不重采/不污染 `lastUserSeq`/`SOURCE_REVOKED` 边界/切点后正常采集与持久化读回等，boot 约 4.0 秒。
-  2. `bare`（纯 `dsh-base`，无 `workspaceRegistry`）：**11 项检查全过**，插件 ACTIVE、5 工具注册、`SCOPE_UNAVAILABLE` fail-closed、规则采集空跑、子代理仍 mask，boot 约 3.4 秒。
+  1. `ws`（junction 链接 + `dsh-base` + overlay 插入 `workspace` 行）：**43 项检查全过**（原 25 项 + 5 项干净切点 fork + 5 项开放 turn 内切点 fork + 8 项人工数据交换冒烟检查），主会话 24 工具（5 个 Dreamora + 19 个官方）。
+  2. `bare`（纯 `dsh-base`，无 `workspaceRegistry`）：**12 项检查全过**，插件 ACTIVE、5 工具注册、`SCOPE_UNAVAILABLE` fail-closed（含 `dreamoraData` 与斜杠导出 fail-closed 不写文件）、规则采集空跑、子代理仍 mask。
   3. `ws-reboot`（新子进程重启同一 `dshHome` 与同一 DB）：**10 项检查全过**，跨进程 `wsRegistry.get` 找回工作区、`workspace`/`project` 记忆与 UUID 绑定 JSON 保留、`dreamora_source` 对上一进程历史会话读回逐字原文（`matchesOriginalText: true`），boot 约 3.5 秒。
-  4. `install`（无手工 junction，全新临时 `dsh-home-install`）：**9 项检查全过**——① `pnpm pack` tarball（63,550 B）就绪；② 官方 `runPluginCommand` `add` 离线 exit 0；③ `dsh.profile.bundles` 自动变为 `['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']`；④ 安装包 `realpath` 在临时 profile 内（非仓库链接）、`dependencies` 为空、无单独 `@dreamora/core`；⑤ 对安装出的包 `loadProfile`（`skippedBundles=[]`）+ `boot` 验收通过（5 工具 ACTIVE、临时 DB 生成非空、`dreamora_save`/`search` 正常、`api_key = sk-...` 被内联过滤器以 `SENSITIVE_CONTENT` 拒绝、子代理 mask 生效）；⑥ 官方 `runPluginCommand` `remove` 离线 exit 0，`package.json` 依赖与 `bundles` 同步移除；⑦ 卸载后再 `boot` 正常，工具表 0 个 `dreamora*`；⑧ 原 SQLite DB 完整保留在磁盘上；⑨ pnpm 孙进程 `NODE_OPTIONS` preload TCP 拦截日志 0 行（同时进程内 `networkAttempts` 也为 0）。
+  4. `install`（无手工 junction，全新临时 `dsh-home-install`）：**9 项检查全过**——① `pnpm pack` tarball（85,043 B）就绪；② 官方 `runPluginCommand` `add` 离线 exit 0；③ `dsh.profile.bundles` 自动变为 `['@deepseek-ai/dsh-base', '@dreamora/dsh-plugin']`；④ 安装包 `realpath` 在临时 profile 内（非仓库链接）、`dependencies` 为空、无单独 `@dreamora/core`；⑤ 对安装出的包 `loadProfile`（`skippedBundles=[]`）+ `boot` 验收通过（5 工具 ACTIVE、临时 DB 生成非空、`dreamora_save`/`search` 正常、`api_key = sk-...` 被内联过滤器以 `SENSITIVE_CONTENT` 拒绝、子代理 mask 生效）；⑥ 官方 `runPluginCommand` `remove` 离线 exit 0，`package.json` 依赖与 `bundles` 同步移除；⑦ 卸载后再 `boot` 正常，工具表 0 个 `dreamora*`；⑧ 原 SQLite DB 完整保留在磁盘上；⑨ pnpm 孙进程 `NODE_OPTIONS` preload TCP 拦截日志 0 行（同时进程内 `networkAttempts` 也为 0）。
   - 调试临时目录默认全部自动清理；排查失败可加 `SMOKE_KEEP_TEMP=1` 保留现场，或用 `DSH_INSTALL_ANCHOR=<.../@deepseek-ai/dsh/package.json>` 指向其他机器上的 `0.4.0-rc.1` 安装，用 `SMOKE_PNPM_CJS=<.../pnpm.cjs>` 指定 pnpm 10 入口。
 
 **真实 DeepSeek 模型对话 loop 冒烟（`scripts/smoke-dsh-llm.mjs`，2026-12-28 已实测全过）：**
@@ -196,8 +201,25 @@
      node scripts/verify-real-profile.mjs   # exit 0 且输出 ok: true、cleanAfterwards: true 即全过
      ```
    - 注意：日常 `desktop` / `web` profile 本次**完全未改动**；若之后要把插件常驻进用户日常 profile，仍需单独确认目标 profile、第三方中转模型（`api.daaiapi.com`）兼容性（第三方网关可能不支持或改写工具调用）与 pnpm 11/12 store 行为。
-2. **（可选提示词优化，需用户拍板）`tools.ts` 中 `scope` 参数描述收紧**：若希望模型只在用户明确表达跨项目意图时才写 `global`（避免普通偏好被模型自主判成 global 后在默认 workspace 搜不到），改一行描述并补测试即可；本次为保持运行时代码稳定未改。
-3. **（用户在场可做）完整 `dsh-web-app` 浏览器组合根 + 记忆 UI（记忆中心/来源折叠面板，属尚未开发的 UI 工作）**；也可补测 fork 切在**未结束/被中断 turn 中间**（`resolveForkBoundary` 合成 closers）时的继承前缀边界（当前已测干净 `user/message` 切点全链路）。若未来要公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联（当前私有 `0.0.0-development` 阶段 `.d.ts` 类型引用私有 `@dreamora/core` 不影响 DSH 运行）。
+2. **（已完成，2026-12-29）`tools.ts` 中 `scope` 参数描述收紧**：5 个工具 `scope` 描述已统一改为要求普通偏好默认 `workspace`/`project`，只有用户明确要求跨所有项目记住时才传 `global`（契约写入单测并在隔离冒烟断言模型工具数仍 5）。
+3. **下一步主线（alpha.1 剩余 UI 与真浏览器组合根验收）**：按 [`docs/zh-CN/ui-extension-research.md`](docs/zh-CN/ui-extension-research.md) 实施最小「记忆中心」UI（`sidebar.panellist` + `main` 槽、`tsdown.client.config.mjs` CJS ModuleLoader 产物、`ctx.connection.fetch.register` owner-only HTTP 路由，复用 `DreamoraDataAdmin` 与 `readAuthorizedSource`），并在临时隔离 `DSH_HOME` 用 `0.4.0-rc.1` `dsh-web-app` 做真实浏览器验收（重点验证“跳过模型设置可进入记忆中心”、本地检索/编辑/来源展示）。fork 切在**未结束/被中断 turn 中间**的边界测试**已于本轮补齐并通过**。
+4. **（需用户拍板，不在无人值守期间做）** 是否把插件常驻安装进用户日常 `web`/`desktop` profile（目标 profile 名、第三方中转网关 `api.daaiapi.com` 工具调用兼容性、pnpm 11/12 store 行为），以及是否授权把本轮本地提交 push 到 GitHub（须走云主机代推）。若未来公开发布 npm 包，再把 `.d.ts` 切到 `tsdown` `dts` 内联。
+
+### 6.1 2026-12-29 本轮新坑与硬件事件记录（接手前必看）
+
+- **本轮新踩坑与规避（都已实测验证）**：
+  1. **`node:test` 的 `t.after` 是 FIFO（先注册先执行）而非 LIFO**：`data-exchange.test.mjs` 最初在 helper 里先注册 `rmSync` 删临时目录、后面才注册 `store.close()`/`fiber.dispose()`，导致 6 个测试先删仍被占用的 SQLite 目录报 `EPERM` 并各卡约 2.15s 重试。修法：`tempDir` 只注册一个 `t.after`，先逆序执行收集到的关闭函数（`close()`、`dispose()`），最后再 `rmSync`。
+  2. **内联打包 Core 与外部 `@dreamora/core` 的 `instanceof` 双实例陷阱**：插件 `dist/index.js` 内联了一份 `@dreamora/core` 的 `MemoryError` 类，而单测从仓库包路径 import 外部 `@dreamora/core` 建 `MemoryStore`，两边类身份不同，`instanceof MemoryError` 为 `false`，会把 `INVALID_INPUT` 等误判成 `INTERNAL_ERROR`。已在 `exchange.ts` 的 `fromThrown` 加 `CORE_ERROR_CODES` 白名单匹配 `error.code`（白名单外的 fs/SQLite 错误码一律不外泄）。
+  3. **官方 `CommandRuntime.execute` 会把 handler 抛出的异常 rethrow 给 UI 调用方**，并在会话日志写 error `command/done`。因此 6 个斜杠 handler 全部经 `safeHandler` 内部捕获一切异常返回 `{ kind: 'error', text }`；同时 `recordInput: false` 确保本地路径与预览 token 不写入 `command/run` 的 `args`（`command/run`/`command/done` 本身也是 log-only 不进模型上下文）。卸载清理用 `ctx.plugin()` 返回值的 `dispose()`（它是 `Fiber & PromiseLike<Fiber>`，没有 `.fiber.dispose()` 这种两层结构）。
+  4. **`smoke:dsh` 真实 home 元数据护栏偶发被外部后台进程干扰**：首次跑数据交换冒烟时，插件本身全过，但最后真实 home 元数据比对失败——外部 DSH IM 网关进程在测试约 30s 窗口内往真实 `~/.dsh/dsh-im-connect/gateway.log` 追加了一条日志（405179 → 405348 B）。**不要放宽护栏、不要删改用户日志**；直接重跑 `node scripts/smoke-dsh-profile.mjs` 避开外部写入窗口即可（本轮后续重跑均为 0 差异通过）。
+  5. **手工 append `assistant/message` 必须带 `stream` 数组**（中断场景写 `interrupted: true, stream: []`）：漏传 `stream` 时 `session.append` 本身不报错，但后续 `sessionQuery.observeSession` 计算官方 `sessionProjections` 时，`dsh-session-stats` 的 `assistantStreamFirstTokenTime(undefined)` 执行 `for (const record of stream)` 抛 TypeError，报 `SessionQueryError: failed to project session ... reading 'length'`（外层错误消息里的 `'length'` 来自错误格式化包装，排查时先看 `cause`）。同理 `session.append('turn/start'|'step/start'|...)` 的 `data` 结构按官方 loop 形状传 `{ turn, step }`。
+  6. **fork 切点必须已被官方持久化落盘**：`dsh-session-data` 的 `buildForkCreation` 要求 `at < source.persistedEventCount`（未落盘抛 `SessionForkError` `INVALID_BOUNDARY`）。测试里用短轮询（100ms × 50）重试 `obs.data.fork` 解决，**绝不手动调活会话 `session.data.flush()`**。切在开放 turn 内时，`session/end-seed` 位于 `seq === inheritedEventCount`（即 `boundary + 1`），合成 `tool/result`/`step/end`/`turn/end(forked)` 从 `seq = inheritedEventCount + 1`（`boundary + 2`）开始排，它们都在 `seq >= inheritedEventCount` 的非继承区但类型不是 `user/message`，所以既不触发规则采集也不污染 `lastUserSeq`。
+  7. **本机 PowerShell 工具的 PATH 状态**：PowerShell 会话是持久的，若前序命令重设过 `$env:Path` 可能把 `System32` 弄丢导致 `fsutil`/`tar` 找不到，显式带上 `C:\Windows\System32` 或用绝对路径（`C:\Windows\System32\tar.exe`、`E:\PACKAGE\Git.Git\cmd\git.exe`）。
+- **F: 外置 USB 硬盘掉线事件（2026-12-29 19:33:04）与恢复核查结论**：
+  - 项目所在盘 `F:`（以及同盘 `G:`）位于金士顿 **SA400S37480G（A400 480G SATA SSD）+ USB-UAS 硬盘盒桥（历史枚举 `USB\VID_174C&PID_1153` ASM1153）**上。事件日志记录：19:30:20 起 `disk #153` 多 LBA 重试，19:32:17 `UASPStor #129` 总线重置，19:33:04 `disk #51` 传呼错误、`Ntfs #140`（无法刷新事务日志，`\Device\HarddiskVolume7` 设备不存在）与大量 `Ntfs #50` Delayed Write Failed。随后 USB 上残留 `未知 USB 设备(设定地址失败)`（`USB\VID_0000&PID_0004...`）——ASM1153 桥芯片挂死卡在 USB Set Address，非管理员 shell（`IsInRole(Administrator)=False`）跑 `pnputil /scan-devices` 报拒绝访问（exit 5）。**切勿在用户离开电脑时禁用/重启 USB Root Hub**（键鼠也在 USB 上）。
+  - 掉线期间 agent 把新写的 `exchange.ts`、`commands.ts` 原样备份到 C 盘目录 `%LOCALAPPDATA%\Doubao\User Data\Default\.doubao\agent_mode\workspace\dreamora-autonomous-backup\`（`src/`、`test/`、`scripts/`、`working-tree.patch`），桌面留有 `C:\Users\nomore\Desktop\外置F盘掉线说明-请先读我.txt`（F: 已恢复且全部处理完后，用户确认可删该说明文件）。
+  - 约 19:47 本地豆包客户端短暂离线约 3 分钟后自行回线，`F:`/`G:` 同时恢复挂载（金士顿 A400 状态 OK）。恢复后第一时间核查：`fsutil dirty query F:` = **NOT Dirty**；F: 上 `exchange.ts`/`commands.ts` 与 C 盘备份 **SHA256 完全一致**；`git status`/`git diff` 确认全部 6 个改动/新增文件完好无损；随后全套 `typecheck`/`test`/`smoke:dsh` 重跑通过。**掉线时未提交代码零丢失。**
+  - **后续提醒（需用户知悉）**：USB 硬盘盒曾在该盘出现 LBA 重试和 UASP 总线重置，存在再次掉线或物理损坏风险。建议用户回来后尽快 ① 把 `F:\如我所梦` 的重要未提交工作拷到内置盘，或持续使用 C 盘备份目录里的 git bundle；② 若盘再次掉线，**物理拔插 USB 线（拔下断电 10 秒、直插机身原生 USB 口、避免扩展坞）**，若提示格式化**绝对不要格式化**；③ 若再次出现 NTFS dirty，可在管理员终端确认无重要占用后跑 `chkdsk F: /f`（agent 本轮未擅自跑 chkdsk）。每次本地 commit 后顺手在 C 盘更新一次 `git bundle create <C盘备份目录>\repo-backup-latest.bundle main`（本文件所在提交已生成对应 bundle）。
 
 ---
 
