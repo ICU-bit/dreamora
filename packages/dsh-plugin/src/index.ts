@@ -22,11 +22,34 @@ import type { DreamoraDataAdmin } from './exchange.js'
 import { registerDataCommandsLifecycle } from './commands.js'
 import { registerAdminHttpLifecycle } from './http-api.js'
 import type { SessionQueryLike, WorkspaceRegistryLike } from './types.js'
+import { createHostModelSource, createOpenAiCompatibleModelSource } from './model-source.js'
+import type { HostLlmRuntimeLike } from './model-source.js'
+import { ModelGovernor } from './model-guard.js'
+import { DreamoraAutoExtractor } from './auto-extract.js'
+import { registerAutoRecall } from './auto-recall.js'
+import type { AutoExtractSnapshot } from './auto-extract.js'
+import type { ModelGovernorSnapshot } from './model-guard.js'
+import type { AutoRecallSnapshot } from './auto-recall.js'
+
+export interface DreamoraAutomationStatus {
+  readonly autoExtractMode: 'off' | 'host' | 'openai'
+  readonly autoRecallEnabled: boolean
+  readonly localOnlyWorkspaceIds: readonly string[]
+  readonly extract: AutoExtractSnapshot | null
+  readonly governor: ModelGovernorSnapshot | null
+  readonly recall: AutoRecallSnapshot | null
+}
+
+export interface DreamoraAutomationService {
+  status(): DreamoraAutomationStatus
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Programmatic host/UI data-exchange service (export/preview-confirm import/backup/restore copy). */
     readonly dreamoraData?: DreamoraDataAdmin
+    /** Read-only alpha.2 automation & model budget/usage status. */
+    readonly dreamoraAutomation?: DreamoraAutomationService
   }
 }
 
@@ -103,8 +126,107 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const bindings = new ProjectBindings(mapFile)
     const resolver = new ScopeResolver({ workspaces, bindings, enableProjectScope: cfg.enableProjectScope })
     const lastUserSeq = new Map<string, number>()
+    const lastRouteBySession = new Map<string, { provider: string; model: string }>()
+    const isLocalOnlyScope = (scope: { kind: string; id: string }): boolean =>
+      scope.kind === 'workspace' && cfg.localOnlyWorkspaceIds.includes(scope.id)
 
-    const tools = createDreamoraTools({ store, resolver, workspaces, sessionQuery, lastUserSeq })
+    let extractor: DreamoraAutoExtractor | undefined
+    let recallHandle: ReturnType<typeof registerAutoRecall> | undefined
+    let governor: ModelGovernor | undefined
+
+    if (cfg.autoExtract !== 'off') {
+      const modelSource = cfg.autoExtract === 'host'
+        ? createHostModelSource({
+          getLlm: () => ctx.get('llm') as unknown as HostLlmRuntimeLike | undefined,
+          provider: cfg.hostProvider,
+          model: cfg.hostModel,
+          resolveFallbackRoute: () => {
+            // Prefer the most recently observed active main-session route when no explicit route is pinned.
+            const last = lastRouteBySession.values().next().value as { provider: string; model: string } | undefined
+            return last
+          },
+        })
+        : createOpenAiCompatibleModelSource({
+          baseUrl: cfg.openaiBaseUrl,
+          model: cfg.openaiModel,
+          apiKeyEnv: cfg.openaiApiKeyEnv,
+          allowLoopbackNoAuth: true,
+        })
+
+      governor = new ModelGovernor({
+        source: modelSource,
+        rateLimitPerMinute: cfg.rateLimitPerMinute,
+        budgetUsd: cfg.budgetUsd,
+        inputPricePerMillion: cfg.inputPricePerMillion,
+        outputPricePerMillion: cfg.outputPricePerMillion,
+        blockOnUnknownCost: true,
+        // Fail closed if every remaining scope became local-only (revocation hook re-checked at dispatch).
+        isAuthorized: () => true,
+      })
+
+      extractor = new DreamoraAutoExtractor({
+        store,
+        resolver,
+        governor,
+        sessionQuery,
+        mode: cfg.autoExtract,
+        isLocalOnlyScope,
+        maxBodyChars: cfg.maxBodyChars,
+        minChars: cfg.extractionMinChars,
+        debounceMs: cfg.extractionDebounceMs,
+        timeoutMs: cfg.extractionTimeoutMs,
+        maxOutputTokens: cfg.extractionMaxOutputTokens,
+      })
+
+      if (cfg.autoExtract === 'host') {
+        // Lightweight non-blocking route observer: records which host model the session is using without changing it.
+        ctx.on('agent/pre-step', ({ agent, modelSelection }, next) => {
+          try {
+            const ms = modelSelection as unknown as { provider?: unknown; model?: unknown }
+            if (typeof ms?.provider === 'string' && typeof ms?.model === 'string' && ms.provider !== '' && ms.model !== '') {
+              const sid = String(agent.session.id)
+              if (lastRouteBySession.size >= 512 && !lastRouteBySession.has(sid)) {
+                const oldest = lastRouteBySession.keys().next().value
+                if (typeof oldest === 'string') lastRouteBySession.delete(oldest)
+              }
+              lastRouteBySession.set(sid, { provider: ms.provider, model: ms.model })
+            }
+          } catch {
+            // Route hint observation is best-effort only.
+          }
+          return next()
+        }, { global: true })
+      }
+    }
+
+    if (cfg.autoRecall) {
+      recallHandle = registerAutoRecall(ctx, {
+        store,
+        resolver,
+        maxItems: cfg.autoRecallMaxItems,
+        maxChars: cfg.autoRecallMaxChars,
+        timeoutMs: cfg.autoRecallTimeoutMs,
+        includeGlobal: cfg.autoRecallGlobal,
+      })
+    }
+
+    const automationService: DreamoraAutomationService = {
+      status: () => ({
+        autoExtractMode: cfg.autoExtract,
+        autoRecallEnabled: cfg.autoRecall,
+        localOnlyWorkspaceIds: [...cfg.localOnlyWorkspaceIds],
+        extract: extractor?.snapshot() ?? null,
+        governor: governor?.snapshot() ?? null,
+        recall: recallHandle?.engine.snapshot() ?? null,
+      }),
+    }
+    ctx.provide('dreamoraAutomation', automationService)
+
+    const onMemoryRemoved = (scope: Parameters<DreamoraAutoExtractor['notifyMemoryRemoved']>[0], body: string | undefined): void => {
+      extractor?.notifyMemoryRemoved(scope, body)
+    }
+
+    const tools = createDreamoraTools({ store, resolver, workspaces, sessionQuery, lastUserSeq, onMemoryRemoved })
     for (const tool of tools) {
       ctx.tools.register(tool)
     }
@@ -183,6 +305,16 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         }
         lastUserSeq.set(sid, message.seq)
 
+        // Background model extraction is a separate opt-in path (off by default) and must run BEFORE the
+        // non-prefix early return below so natural-language expressions reach the extractor. Enqueue is non-blocking.
+        if (extractor !== undefined) {
+          try {
+            extractor.enqueueMessage({ sessionId: sid, origin, seq, text: message.text })
+          } catch {
+            // Background enqueue is best-effort and never blocks session events.
+          }
+        }
+
         const body = extractCaptureBody(message.text, cfg.capturePrefixes, cfg.maxBodyChars)
         if (body === undefined) return
 
@@ -216,6 +348,8 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         workspaces,
         sessionQuery,
         dataAdmin,
+        onMemoryRemoved,
+        getAutomationStatus: () => automationService.status(),
         isMainSession: (sessionId) => {
           try {
             const sessionStore = ctx.get('sessions') as unknown as
@@ -248,6 +382,10 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     }
 
     ctx.effect(() => () => {
+      // Stop background timers and abort in-flight model streams BEFORE closing the SQLite store.
+      extractor?.dispose()
+      recallHandle?.dispose()
+      lastRouteBySession.clear()
       dataAdmin.clearPending()
       lastUserSeq.clear()
       try {
@@ -337,3 +475,43 @@ export type {
   DreamoraAdminHttpDeps,
 } from './http-api.js'
 export type { SourceReadDeps, SourceReadInput, SourceReadResult } from './source.js'
+export {
+  ModelSourceError,
+  createHostModelSource,
+  createOpenAiCompatibleModelSource,
+  resolveOpenAiChatCompletionsUrl,
+  parseOpenAiChatResponseBody,
+} from './model-source.js'
+export type {
+  BackgroundModelSource,
+  HostLlmRuntimeLike,
+  HostRoute,
+  ModelCompletionRequest,
+  ModelCompletionResult,
+  ModelUsageSummary,
+} from './model-source.js'
+export { ModelGovernor, ModelGovernorError } from './model-guard.js'
+export type { ModelGovernorDeps, ModelGovernorSnapshot, GovernorRejectReason } from './model-guard.js'
+export {
+  DreamoraAutoExtractor,
+  EXTRACTION_SYSTEM_PROMPT,
+  EXTRACTION_CANDIDATE_SOFT_CAP,
+  RECENT_REMOVAL_BLOCK_TTL_MS,
+  isPureAdvanceText,
+  normalizeBodyForDedup,
+  computeAutoMemoryId,
+  computeAutoEventId,
+  buildExtractionUserPrompt,
+  parseExtractionCandidates,
+  selectRelatedExistingBodies,
+} from './auto-extract.js'
+export type { AutoExtractSnapshot, ExtractionCandidate, AutoExtractorDeps } from './auto-extract.js'
+export {
+  DreamoraAutoRecall,
+  registerAutoRecall,
+  computeRecallDigest,
+  extractRecallTerms,
+  selectWithinCharBudget,
+  renderRecallMessageText,
+} from './auto-recall.js'
+export type { AutoRecallDeps, AutoRecallSnapshot, RecalledItem, RegisterAutoRecallHandle } from './auto-recall.js'

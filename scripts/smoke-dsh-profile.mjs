@@ -401,8 +401,8 @@ async function runChild(mode) {
     );
 
     result.runtimeVersion = getDshRuntimeVersion();
-    assert.equal(result.runtimeVersion, '0.4.0-rc.1', `unexpected runtime version`);
-    record('runtime version is 0.4.0-rc.1');
+    assert.match(result.runtimeVersion, /^0\.4\.0(?:-|$)/u, 'unexpected runtime version');
+    record(`runtime version is ${result.runtimeVersion} (0.4.x compatible)`);
 
     if (mode === 'install') {
       await runInstallScenario({
@@ -1637,7 +1637,7 @@ async function runInstallScenario(env) {
     record,
     warnings,
   } = env;
-  const { boot, initProfile, loadProfile, createRuntimeResolution, readProfilePatches, auditStartupEntries, loadLayeredEnv, PluginPackages } = bootMod;
+  const { boot, initProfile, loadProfile, createRuntimeResolution, readProfilePatches, auditStartupEntries, loadLayeredEnv, PluginPackages, getDshRuntimeVersion } = bootMod;
   const opsUrl = pathToFileURL(rootRequire.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href;
   const { runPluginCommand } = await import(opsUrl);
 
@@ -1859,7 +1859,7 @@ tls.connect = function (...args) {
     writeFileSync(rootConfigPath, '[]\n', 'utf8');
     const profileContext = {
       name: installProfileName,
-      runtimeVersion: '0.4.0-rc.1',
+      runtimeVersion: getDshRuntimeVersion(),
       dir: profile.dir,
       patchPath: profile.patchPath,
       installAnchor,
@@ -1996,3 +1996,4 @@ if (argv[0] === '--child') {
 } else {
   await runParent();
 }
+

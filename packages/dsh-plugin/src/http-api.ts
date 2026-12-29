@@ -66,6 +66,10 @@ export interface DreamoraAdminHttpDeps {
   readonly isMainSession: (sessionId: string) => boolean
   /** Live main session ids in workspaces (used as fallback when browser omits `sessionId`). */
   readonly listMainSessionIds: () => readonly string[]
+  /** Optional hook after successful manual deletion so background auto-extraction invalidates queued work. */
+  readonly onMemoryRemoved?: (scope: Scope, deletedBody: string | undefined) => void
+  /** Optional alpha.2 automation/governor status snapshot included in `overview`. */
+  readonly getAutomationStatus?: () => unknown
 }
 
 const CORE_WRITE_CODES = new Set([
@@ -227,7 +231,13 @@ async function handleEndpoint(
         }
       }
       scopes.push({ kind: 'global', label: '全局 (跨项目)', selector: { kind: 'global' } })
-      return { ok: true, sessionId: caller.sessionId, workspaceDir, scopes }
+      return {
+        ok: true,
+        sessionId: caller.sessionId,
+        workspaceDir,
+        scopes,
+        ...deps.getAutomationStatus === undefined ? {} : { automation: deps.getAutomationStatus() },
+      }
     }
 
     case 'list': {
@@ -334,7 +344,9 @@ async function handleEndpoint(
       const r = resolveScoped(deps, body, { createProject: false })
       if (!r.ok) return r
       try {
+        const removedBody = (() => { try { return deps.store.get(r.scope, memoryId)?.body } catch { return undefined } })()
         const receipt = deps.store.remove(r.scope, memoryId, { eventId: randomUUID(), revision })
+        if (receipt.outcome !== 'replayed') deps.onMemoryRemoved?.(r.scope, removedBody)
         return { ok: true, memoryId, revision: receipt.revision, outcome: receipt.outcome }
       } catch (error) {
         return coreFailureFromThrown(error, 'Failed to remove memory.')

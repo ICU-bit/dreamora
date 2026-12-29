@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { MemoryError } from '@dreamora/core'
-import type { MemoryReceipt, MemorySource, ScopedMemory } from '@dreamora/core'
+import type { MemoryReceipt, MemorySource, Scope, ScopedMemory } from '@dreamora/core'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -24,6 +24,8 @@ export interface ToolDeps {
   readonly workspaces: WorkspaceRegistryLike
   readonly sessionQuery: SessionQueryLike
   readonly lastUserSeq: ReadonlyMap<string, number>
+  /** Optional hook after a successful manual forget so background auto-extraction can drop pending work. */
+  readonly onMemoryRemoved?: (scope: Scope, deletedBody: string | undefined) => void
 }
 
 const memoryViewSpec = {
@@ -366,10 +368,12 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
         if (!Number.isInteger(args.revision) || args.revision < 1) return failed('INVALID_INPUT', 'revision must be a positive integer.')
         const resolved = deps.resolver.resolveScope(caller.sessionId, undefined, toSelector(args), { createProject: false })
         if (!resolved.ok) return failed(resolved.code, resolved.message)
+        const removedBody = (() => { try { return deps.store.get(resolved.scope, args.memoryId)?.body } catch { return undefined } })()
         const receipt = deps.store.remove(resolved.scope, args.memoryId, {
           eventId: randomUUID(),
           revision: args.revision,
         })
+        if (receipt.outcome !== 'replayed') deps.onMemoryRemoved?.(resolved.scope, removedBody)
         return { ok: true, code: 'OK', message: '', memoryId: args.memoryId, revision: receipt.revision, outcome: receipt.outcome }
       } catch (error) {
         if (error instanceof MemoryError) return failed(error.code, memoryErrorMessage(error.code))

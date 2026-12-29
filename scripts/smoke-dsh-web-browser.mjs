@@ -413,7 +413,7 @@ async function runChild() {
 
     // 2. Build isolated official web profile: dsh-base + dsh-web-app + @dreamora/dsh-plugin.
     setStep('init-profile');
-    const { boot, initProfile, loadProfile, createRuntimeResolution, readProfilePatches, auditStartupEntries, loadLayeredEnv, PluginPackages } =
+    const { boot, initProfile, loadProfile, createRuntimeResolution, readProfilePatches, auditStartupEntries, loadLayeredEnv, PluginPackages, getDshRuntimeVersion } =
       await import(pathToFileURL(createRequire(installAnchor).resolve('@deepseek-ai/dsh-app-boot')).href);
     const { provideCmdline } = await import(pathToFileURL(createRequire(installAnchor).resolve('@deepseek-ai/dsh-cmdline')).href);
     const { DSH_LAUNCH_ENVIRONMENT_KEY } = await import(pathToFileURL(createRequire(installAnchor).resolve('@deepseek-ai/dsh-launch-environment')).href);
@@ -462,7 +462,7 @@ async function runChild() {
     writeFileSync(rootConfigPath, '[]\n', 'utf8');
     const profileContext = {
       name: profileName,
-      runtimeVersion: '0.4.0-rc.1',
+      runtimeVersion: getDshRuntimeVersion(),
       dir: profile.dir,
       patchPath: profile.patchPath,
       installAnchor,

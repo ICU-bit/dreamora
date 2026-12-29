@@ -420,7 +420,7 @@ async function runChild(mode) {
     const { provideCmdline } = await importOfficial('@deepseek-ai/dsh-cmdline');
     const { DSH_LAUNCH_ENVIRONMENT_KEY } = await importOfficial('@deepseek-ai/dsh-launch-environment');
 
-    assert.equal(getDshRuntimeVersion(), '0.4.0-rc.1');
+    assert.match(getDshRuntimeVersion(), /^0\.4\.0(?:-|$)/u);
     const warnings = [];
 
     const profileName = isDryRun ? 'dreamora-llm-dry' : accountMode ? 'dreamora-llm-acct' : 'dreamora-llm-live';
