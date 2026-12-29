@@ -20,6 +20,7 @@
     "smoke:dsh": "pnpm run build && node scripts/smoke-dsh-profile.mjs",
     "smoke:web-browser": "pnpm run build && node scripts/smoke-dsh-web-browser.mjs",
     "smoke:alpha2": "pnpm run build && node scripts/smoke-dsh-auto-alpha2.mjs",
+    "smoke:alpha2:real": "pnpm run build && node scripts/smoke-dsh-alpha2-real-model.mjs",
     "bench:search": "pnpm run build && node --test test/search.bench.mjs"
   }
 }
