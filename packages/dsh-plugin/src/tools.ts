@@ -79,7 +79,7 @@ function requireMainSession(exec: ToolRunContext): { ok: true; sessionId: string
   return { ok: true, sessionId: String(agent.session.id) }
 }
 
-function memoryErrorMessage(code: string): string {
+export function memoryErrorMessage(code: string): string {
   switch (code) {
     case 'REVISION_CONFLICT':
       return 'Revision changed; read the memory again before modifying it.'
@@ -106,7 +106,7 @@ type TagsResult =
   | { readonly ok: true; readonly value: readonly string[] | undefined }
   | { readonly ok: false; readonly code: string; readonly message: string }
 
-function prepareTags(raw: readonly string[] | undefined): TagsResult {
+export function prepareTags(raw: readonly string[] | undefined): TagsResult {
   const normalized = normalizeTags(raw)
   if (!normalized.ok) {
     return { ok: false, code: 'INVALID_INPUT', message: 'Tags must be at most 32 items of at most 64 characters without control characters.' }

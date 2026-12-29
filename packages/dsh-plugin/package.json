@@ -13,6 +13,7 @@
       "default": "./dist/index.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./client": "./dist/client.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -26,63 +27,95 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json --emitDeclarationOnly && tsdown",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
+    "build": "tsc -p tsconfig.json --emitDeclarationOnly && tsdown && tsdown --config tsdown.client.config.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json && tsc --noEmit -p tsconfig.client.json",
     "test": "node --test \"test/*.test.mjs\""
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/schemastery": "~3.21.0",
     "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
     "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-query": "0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1"
+    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.21.0"
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/cordis": { "optional": true },
-    "@deepseek-ai/schemastery": { "optional": true },
-    "@deepseek-ai/dsh-agent": { "optional": true },
-    "@deepseek-ai/dsh-llm": { "optional": true },
-    "@deepseek-ai/dsh-session": { "optional": true },
-    "@deepseek-ai/dsh-session-query": { "optional": true },
-    "@deepseek-ai/dsh-tools": { "optional": true },
-    "@deepseek-ai/dsh-workspace": { "optional": true }
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-query": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-workspace": {
+      "optional": true
+    }
   },
   "devDependencies": {
-    "@dreamora/core": "workspace:*",
-    "@types/node": "26.6.12",
-    "tsdown": "0.23.13",
-    "typescript": "7.1.2",
     "@deepseek-ai/cordis": "4.3.0",
-    "@deepseek-ai/schemastery": "3.21.0",
     "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
     "@deepseek-ai/dsh-attachment": "0.4.0-rc.1",
     "@deepseek-ai/dsh-brand": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-compaction": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-layout": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
     "@deepseek-ai/dsh-commands": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-compaction": "0.4.0-rc.1",
     "@deepseek-ai/dsh-error": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
     "@deepseek-ai/dsh-package-manifest": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-scope": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-data": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-persistence": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-projection": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-query": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-store": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session-title": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-tool-todo": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-scope": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-session-query": "0.4.0-rc.1",
     "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
     "@deepseek-ai/dsh-tool-registry-native": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-todo": "0.4.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
     "@deepseek-ai/dsh-user-approval": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1"
+    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
+    "@dreamora/core": "workspace:*",
+    "@types/node": "26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "0.23.13",
+    "typescript": "7.1.2"
   }
 }

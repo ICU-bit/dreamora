@@ -6,6 +6,7 @@ export interface ResolvedConfig {
   readonly capturePrefixes: readonly string[]
   readonly maxBodyChars: number
   readonly enableProjectScope: boolean
+  readonly enableAdminHttpApi: boolean
 }
 
 export const defaultCapturePrefixes: readonly string[] = ['记住：', '记一下：']
@@ -15,6 +16,7 @@ export const Config = z.object({
   capturePrefixes: z.array(z.string()).default(['记住：', '记一下：']),
   maxBodyChars: z.number().default(1000),
   enableProjectScope: z.boolean().default(true),
+  enableAdminHttpApi: z.boolean().default(true),
 })
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,5 +65,11 @@ export function resolveConfig(raw?: unknown): ResolvedConfig {
   }
   const enableProjectScope = typeof rawEnableProject === 'boolean' ? rawEnableProject : true
 
-  return { databasePath, capturePrefixes, maxBodyChars, enableProjectScope }
+  const rawAdminHttp = rec.enableAdminHttpApi
+  if (rawAdminHttp !== undefined && typeof rawAdminHttp !== 'boolean') {
+    throw new Error('config.enableAdminHttpApi must be a boolean')
+  }
+  const enableAdminHttpApi = typeof rawAdminHttp === 'boolean' ? rawAdminHttp : true
+
+  return { databasePath, capturePrefixes, maxBodyChars, enableProjectScope, enableAdminHttpApi }
 }

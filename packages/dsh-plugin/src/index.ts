@@ -20,6 +20,7 @@ import { TOOL_NAMES, createDreamoraTools } from './tools.js'
 import { createDreamoraDataAdmin } from './exchange.js'
 import type { DreamoraDataAdmin } from './exchange.js'
 import { registerDataCommandsLifecycle } from './commands.js'
+import { registerAdminHttpLifecycle } from './http-api.js'
 import type { SessionQueryLike, WorkspaceRegistryLike } from './types.js'
 
 declare module '@deepseek-ai/cordis' {
@@ -208,6 +209,44 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     ctx.provide('dreamoraData', dataAdmin)
     registerDataCommandsLifecycle(ctx, dataAdmin)
 
+    if (cfg.enableAdminHttpApi) {
+      registerAdminHttpLifecycle(ctx, {
+        store,
+        resolver,
+        workspaces,
+        sessionQuery,
+        dataAdmin,
+        isMainSession: (sessionId) => {
+          try {
+            const sessionStore = ctx.get('sessions') as unknown as
+              | { get?(id: unknown): { header?: { origin?: string } } | undefined }
+              | undefined
+            const live = sessionStore?.get?.(SessionId(sessionId))
+            if (live !== undefined) return live.header?.origin === undefined
+            for (const agent of ctx.get('agents')?.list() ?? []) {
+              if (String(agent.session.id) === sessionId) return agent.session.header.origin === undefined
+            }
+            return false
+          } catch {
+            return false
+          }
+        },
+        listMainSessionIds: () => {
+          try {
+            const ids: string[] = []
+            for (const agent of ctx.get('agents')?.list() ?? []) {
+              if (agent.session.header.origin !== undefined) continue
+              const id = String(agent.session.id)
+              if (workspaces.resolveBySession(id) !== undefined && !ids.includes(id)) ids.push(id)
+            }
+            return ids
+          } catch {
+            return []
+          }
+        },
+      })
+    }
+
     ctx.effect(() => () => {
       dataAdmin.clearPending()
       lastUserSeq.clear()
@@ -283,4 +322,18 @@ export type {
   WorkspaceRegistryLike,
 } from './types.js'
 export type { ResolvedConfig } from './config.js'
+export {
+  ADMIN_HTTP_PATH_PREFIX,
+  ADMIN_HTTP_ENDPOINTS,
+  createDreamoraAdminRoutes,
+  registerAdminHttpLifecycle,
+  resolveHttpCallerSession,
+} from './http-api.js'
+export type {
+  AdminHttpEndpoint,
+  ConnectionFetchRouteLike,
+  ConnectionFetchRegistryLike,
+  ConnectionLike,
+  DreamoraAdminHttpDeps,
+} from './http-api.js'
 export type { SourceReadDeps, SourceReadInput, SourceReadResult } from './source.js'

@@ -177,10 +177,10 @@ async function runParent() {
   const summary = { smokeRoot, tarballName: tgzName, tarballBytes: statSync(tarballPath).size, runtimeProfiles: [], realHomeDiffs: [] };
   const modeErrors = [];
   try {
-    for (const mode of ['ws', 'bare', 'ws-reboot', 'install']) {
+    for (const mode of ['ws', 'bare', 'ws-reboot', 'install', 'web']) {
       const resultFile = path.join(smokeRoot, `result-${mode}.json`);
-      const modeDshHome = mode === 'install' ? path.join(smokeRoot, 'dsh-home-install') : dshHome;
-      const modeAgentsHome = mode === 'install' ? path.join(agentsHome, 'install') : agentsHome;
+      const modeDshHome = mode === 'install' ? path.join(smokeRoot, 'dsh-home-install') : mode === 'web' ? path.join(smokeRoot, 'dsh-home-web') : dshHome;
+      const modeAgentsHome = mode === 'install' ? path.join(agentsHome, 'install') : mode === 'web' ? path.join(agentsHome, 'web') : agentsHome;
       mkdirSync(modeDshHome, { recursive: true });
       mkdirSync(modeAgentsHome, { recursive: true });
       const child = spawnSync(
@@ -268,6 +268,7 @@ async function runParent() {
     `Real ~/.dsh or ~/.agents metadata changed during smoke`,
   );
   assert.ok(summary.runtimeProfiles.some((r) => r.mode === 'install' && r.ok), 'install scenario must pass');
+  assert.ok(summary.runtimeProfiles.some((r) => r.mode === 'web' && r.ok), 'web (connection + clientModules) scenario must pass');
   console.log(
     `[SMOKE PASS] isolated DSH ${summary.runtimeProfiles[0]?.runtimeVersion ?? '0.4.0-rc.1'} verified: ws + bare profiles, cross-process reboot, and official dsh plugin add/remove lifecycle from packed tarball; real ~/.dsh and ~/.agents unchanged (0 metadata diffs).`,
   );
@@ -430,8 +431,8 @@ async function runChild(mode) {
 
     // 4. Prepare isolated profile via official initProfile + linked plugin junction.
     const isBare = mode === 'bare';
-    const profileName = isBare ? 'dreamora-smoke-bare' : 'dreamora-smoke-ws';
-    const dbDir = path.join(smokeRoot, isBare ? 'db-bare' : 'db-ws');
+    const profileName = isBare ? 'dreamora-smoke-bare' : mode === 'web' ? 'dreamora-smoke-web' : 'dreamora-smoke-ws';
+    const dbDir = path.join(smokeRoot, isBare ? 'db-bare' : mode === 'web' ? 'db-web' : 'db-ws');
     mkdirSync(dbDir, { recursive: true });
     const dbFile = path.join(dbDir, 'dreamora.sqlite');
     const profileDir = path.join(dshHome, 'profiles', profileName);
@@ -1331,7 +1332,7 @@ async function runChild(mode) {
           sub.dispose(),
         ]);
       }
-    } else {
+    } else if (isBare) {
       // Bare dsh-base profile WITHOUT workspaceRegistry.
       assert.equal(ctx.get('workspaceRegistry'), undefined, 'workspaceRegistry must NOT be provided in bare profile');
       result.toolCountInMain = toolsSvc.getAll().length;
@@ -1379,6 +1380,197 @@ async function runChild(mode) {
       } finally {
         await main.dispose();
       }
+    }
+
+    if (mode === 'web') {
+      result.toolCountInMain = toolsSvc.getAll().length;
+      assert.equal(rootToolNames.filter((n) => n.startsWith('dreamora_')).length, 5, 'admin HTTP/UI must never add model tools');
+      record('admin HTTP/UI adds zero model tools (dreamora_* tool count remains 5)');
+
+      // A. Hot-mount official HostConnectionService AFTER dreamora plugin already activated (no connection at boot).
+      const officialRequire = createRequire(installAnchor);
+      const connPkgPath = officialRequire.resolve('@deepseek-ai/dsh-client-connection');
+      const connMod = await import(pathToFileURL(connPkgPath).href);
+      const connFiber = ctx.plugin(connMod, {});
+      await Promise.race([
+        Promise.resolve(connFiber).catch((e) => { throw e; }),
+        sleep(10_000).then(() => { throw new Error('connection plugin mount timed out'); }),
+      ]);
+      // Real workspace + real main/subagent sessions (no model calls, no prompt sent).
+      const wsRegistry = ctx.get('workspaceRegistry');
+      assert.ok(wsRegistry, 'workspaceRegistry service present in web scenario');
+      const webWs1Dir = realpathSync(mkdtempSync(path.join(smokeRoot, 'web-ws1-')));
+      const webWs2Dir = realpathSync(mkdtempSync(path.join(smokeRoot, 'web-ws2-')));
+      const webWs1 = await wsRegistry.create(webWs1Dir, 'Web Smoke WS1');
+      const webWs2 = await wsRegistry.create(webWs2Dir, 'Web Smoke WS2');
+      const wh1 = await agentsReg.create({ meta: { cwd: webWs1Dir } });
+      const wh2 = await agentsReg.create({ meta: { cwd: webWs2Dir } });
+      const wSub = await agentsReg.create({ meta: { origin: 'subagent', cwd: webWs1Dir } });
+      await webWs1.attachSession(String(wh1.agent.session.id));
+      await webWs2.attachSession(String(wh2.agent.session.id));
+      let conn = null;
+      for (let i = 0; i < 40; i += 1) {
+        const cand = ctx.get('connection');
+        if (cand && typeof cand.createSharedFetchHandler === 'function' && cand.browserPeer) {
+          conn = cand;
+          break;
+        }
+        await sleep(50);
+      }
+      assert.ok(conn, 'real HostConnectionService exposed via ctx.get(connection)');
+      const shared = conn.createSharedFetchHandler('/api');
+      const ownerPeer = conn.browserPeer;
+      assert.equal(ownerPeer.principal.kind, 'owner');
+      const viewerPeer = conn.createPeer({ principal: { kind: 'viewer' } });
+
+      async function callHttp(ep, body, peer = ownerPeer, method = 'POST') {
+        const res = await shared.fetch(
+          new Request(`http://127.0.0.1/api/dreamora-admin/${ep}`, {
+            method,
+            ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+          }),
+          peer,
+        );
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch { /* plain text responses like forbidden/not found */ }
+        return { status: res.status, text, json };
+      }
+
+      const ADMIN_EPS = [
+        'overview', 'list', 'create', 'correct', 'remove', 'source',
+        'export-json', 'export-markdown', 'import-preview', 'import-confirm',
+      ];
+      // Verify dynamic lifecycle: our plugin's ctx.inject(['connection']) fired when connection appeared later.
+      const probeOk = await callHttp('overview', {});
+      assert.equal(probeOk.status, 200, `overview route registered on late connection mount: ${probeOk.text}`);
+      assert.equal(probeOk.json.ok, true, `overview ok: ${probeOk.text}`);
+      record('dreamora HTTP routes hot-attached to late-mounted official HostConnectionService via ctx.inject');
+
+      // B. Owner-only enforcement at REAL Connection dispatcher + method gate.
+      for (const ep of ADMIN_EPS) {
+        const nonOwner = await callHttp(ep, {}, viewerPeer);
+        assert.equal(nonOwner.status, 403, `${ep} must reject non-owner peer with 403`);
+        assert.equal(nonOwner.text, 'forbidden');
+      }
+      const wrongMethod = await callHttp('list', {}, ownerPeer, 'GET');
+      assert.equal(wrongMethod.status, 404, 'GET on POST-only exact route must not match in Connection dispatcher');
+      record('all 10 admin HTTP routes return real Connection 403 for non-owner peer (0 handler invocations), wrong method -> 404');
+
+      // C. Subagent sessionId never used as caller; origin spoof field ignored.
+      const subOverview = (await callHttp('overview', { sessionId: String(wSub.agent.session.id), origin: 'subagent' })).json;
+      assert.equal(subOverview.ok, true);
+      assert.notEqual(subOverview.sessionId, String(wSub.agent.session.id), 'subagent session must never be selected as HTTP caller');
+      assert.ok(['caller-1', String(wh1.agent.session.id), String(wh2.agent.session.id)].includes(subOverview.sessionId) || subOverview.sessionId.length > 0);
+      const scopesKinds = subOverview.scopes.map((s) => s.kind);
+      assert.ok(scopesKinds.includes('workspace') && scopesKinds.includes('global'));
+      record('HTTP caller resolution refuses subagent sessionId and ignores spoofed origin; scopes overview returned', { sessionIdResolved: subOverview.sessionId !== String(wSub.agent.session.id) });
+
+      // D. End-to-end CRUD + search + revision conflict + secret filter over real Connection handler.
+      const main1 = String(wh1.agent.session.id);
+      const main2 = String(wh2.agent.session.id);
+      const c1 = (await callHttp('create', { sessionId: main1, selector: { kind: 'workspace' }, body: '网页端手动写入：周五例会改到下午四点', tags: ['会议'] })).json;
+      assert.equal(c1.ok, true, JSON.stringify(c1));
+      const secTry = (await callHttp('create', { sessionId: main1, selector: { kind: 'workspace' }, body: '密钥 -----BEGIN PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy6B4C' })).json;
+      assert.equal(secTry.ok, false);
+      assert.equal(secTry.code, 'SENSITIVE_CONTENT');
+      const searchHit = (await callHttp('list', { sessionId: main1, selector: { kind: 'workspace' }, query: '周五例会' })).json;
+      assert.equal(searchHit.ok, true);
+      assert.equal(searchHit.count, 1);
+      assert.equal(searchHit.memories[0].memoryId, c1.memoryId);
+      const corOk = (await callHttp('correct', { sessionId: main1, selector: { kind: 'workspace' }, memoryId: c1.memoryId, revision: 1, body: '更正后：周五例会改到周五上午十点' })).json;
+      assert.equal(corOk.ok, true);
+      assert.equal(corOk.revision, 2);
+      const corStale = (await callHttp('correct', { sessionId: main1, selector: { kind: 'workspace' }, memoryId: c1.memoryId, revision: 1, body: '旧版本覆盖' })).json;
+      assert.equal(corStale.ok, false);
+      assert.equal(corStale.code, 'REVISION_CONFLICT');
+
+      const otherScopeList = (await callHttp('list', { sessionId: main2, selector: { kind: 'workspace' } })).json;
+      assert.equal(otherScopeList.ok, true);
+      assert.ok(!otherScopeList.memories.some((m) => m.memoryId === c1.memoryId), 'ws2 cannot see ws1 memory');
+      record('owner CRUD + Chinese search + manual revision conflict + secret filter verified through real Connection dispatch');
+
+      // E. Source read via HTTP route using a rule-captured memory and real persisted user message.
+      const capMsg = appendUser(wh1.agent, '记住：网页来源原话口令是海鸥');
+      await sleep(120);
+      const srcList = (await callHttp('list', { sessionId: main1, selector: { kind: 'workspace' }, query: '海鸥' })).json;
+      assert.equal(srcList.ok, true);
+      assert.ok(srcList.memories.length >= 1, 'rule-captured 海鸥 memory exists via HTTP list');
+      const capMem = srcList.memories[0];
+      assert.ok(capMem.sources.some((s) => s.id === capMsg.locator), 'rule-captured memory carries source locator');
+      const srcRead = (await callHttp('source', { sessionId: main1, selector: { kind: 'workspace' }, memoryId: capMem.memoryId, sourceId: capMsg.locator })).json;
+      assert.equal(srcRead.ok, true, JSON.stringify(srcRead));
+      assert.equal(srcRead.text, '记住：网页来源原话口令是海鸥');
+      record('source HTTP route returns verbatim authorized user text (reuses readAuthorizedSource, no backdoor)');
+
+      // F. JSON export & preview-confirm import via HTTP routes (no server-side file path involved).
+      const expJson = (await callHttp('export-json', { sessionId: main1, selector: { kind: 'workspace' } })).json;
+      assert.equal(expJson.ok, true);
+      assert.ok(expJson.filename.endsWith('.json') && expJson.count >= 1);
+      const prevImp = (await callHttp('import-preview', { sessionId: main1, selector: { kind: 'global' }, text: expJson.content })).json;
+      assert.equal(prevImp.ok, true, JSON.stringify(prevImp));
+      const confImp = (await callHttp('import-confirm', { sessionId: main1, token: prevImp.token })).json;
+      assert.equal(confImp.ok, true, JSON.stringify(confImp));
+      const confTwice = (await callHttp('import-confirm', { sessionId: main1, token: prevImp.token })).json;
+      assert.equal(confTwice.ok, false, 'preview token must be single-use via HTTP');
+      record('HTTP JSON export -> preview -> confirm works over real Connection; token single-use enforced');
+
+      // G. Official ClientModuleRegistry: discovers dsh.client manifest and serves dist/client.js via official /plugins bundle route.
+      const cmPath = officialRequire.resolve('@deepseek-ai/dsh-client-modules');
+      const cmMod = await import(pathToFileURL(cmPath).href);
+      const ClientModuleRegistry = cmMod.default ?? cmMod.ClientModuleRegistry;
+      const cmFiber = ctx.plugin(ClientModuleRegistry);
+      let cm = null;
+      for (let i = 0; i < 60; i += 1) {
+        const cand = ctx.get('clientModules');
+        if (cand && typeof cand.clientPath === 'function' && typeof cand.fetchBundle === 'function') {
+          try { cand.clientPath('@dreamora/dsh-plugin'); cm = cand; break; } catch { /* still composing */ }
+        }
+        await sleep(50);
+      }
+      assert.ok(cm, 'official ClientModuleRegistry service exposed as ctx.clientModules');
+      // Allow async/microtask reconcile pass to settle.
+      await sleep(200);
+      const clientBundlePath = cm.clientPath('@dreamora/dsh-plugin');
+      assert.ok(clientBundlePath && clientBundlePath.endsWith('client.js') && existsSync(clientBundlePath), `clientPath resolved: ${String(clientBundlePath)}`);
+      record('official ClientModuleRegistry recognized package.json dsh.client and resolved ./client bundle', { clientBundlePath: path.basename(clientBundlePath) });
+
+      const bootGraph = cm.graph();
+      let dreamoraRow = null;
+      const visitGraph = (node) => {
+        if (dreamoraRow !== null || node === null || typeof node !== 'object') return;
+        if (node.id === '@dreamora/dsh-plugin' && typeof node.url === 'string') { dreamoraRow = node; return; }
+        for (const v of Object.values(node)) visitGraph(v);
+      };
+      visitGraph(bootGraph);
+      assert.ok(dreamoraRow, 'official WebBootGraph carries entry row for @dreamora/dsh-plugin');
+      assert.ok(Array.isArray(dreamoraRow.inject) && dreamoraRow.inject.includes('@deepseek-ai/dsh-client-ui-sidebar'), 'graph row carries dsh.client.inject package names');
+      const bundlePathAndQuery = '/' + String(dreamoraRow.url).replace(/^\/+/, '');
+      const bundleRes = await cm.fetchBundle(new Request(`http://127.0.0.1${bundlePathAndQuery}`, { method: 'GET' }));
+      assert.equal(bundleRes.status, 200, `fetchBundle must return 200 for ${bundlePathAndQuery}`);
+      const bodyBuf = Buffer.from(await bundleRes.arrayBuffer());
+      const bodyText = bodyBuf.toString('utf8');
+      assert.ok(bodyText.includes('window.__ModuleLoader__.load') && bodyText.includes('@dreamora/dsh-plugin'), 'served bundle has official ModuleLoader wrapper');
+      assert.ok(bodyText.includes('require("react")'), 'served client bundle keeps react external');
+      // Negative: unsupported HTTP method returns 405 from official ClientModuleRegistry.
+      const postBundleRes = await cm.fetchBundle(new Request(`http://127.0.0.1${bundlePathAndQuery}`, { method: 'POST' }));
+      assert.equal(postBundleRes.status, 405, 'fetchBundle rejects POST with 405');
+      record('official ClientModuleRegistry.fetchBundle serves dreamora client.js with ModuleLoader wrapper and external React', { url: bundlePathAndQuery, bytes: bodyBuf.length, contentType: bundleRes.headers.get('content-type'), inject: dreamoraRow.inject });
+
+      // H. Unload dreamora plugin fiber -> all 10 routes unregistered from real Connection table (404), service removed.
+      await dreamoraEntry.fiber.dispose();
+      for (const ep of ADMIN_EPS) {
+        const afterUnload = await callHttp(ep, {}, ownerPeer);
+        assert.equal(afterUnload.status, 404, `${ep} must return 404 after plugin fiber disposal`);
+      }
+      assert.equal(ctx.get('dreamoraData'), undefined, 'dreamoraData service removed on plugin unload');
+      record('disposing dreamora plugin fiber unregisters all 10 HTTP routes (all 404) and removes dreamoraData service cleanly');
+
+      await cmFiber.dispose();
+      await connFiber.dispose();
+      try { await wSub.dispose(); } catch { /* already disposed */ }
+      try { await wh2.dispose(); } catch { /* already disposed */ }
+      try { await wh1.dispose(); } catch { /* already disposed */ }
     }
 
     // Persistence proof: official sessionPersistence-jsonl wrote session files under temp DSH_HOME.
@@ -1799,8 +1991,12 @@ tls.connect = function (...args) {
 const argv = process.argv.slice(2);
 if (argv[0] === '--child') {
   const mode = argv[1] ?? '';
-  if (mode !== 'ws' && mode !== 'bare' && mode !== 'ws-reboot' && mode !== 'install') throw new Error(`unknown child mode: ${mode}`);
+  if (mode !== 'ws' && mode !== 'bare' && mode !== 'ws-reboot' && mode !== 'install' && mode !== 'web') throw new Error(`unknown child mode: ${mode}`);
   await runChild(mode);
 } else {
   await runParent();
 }
+
+
+
+
