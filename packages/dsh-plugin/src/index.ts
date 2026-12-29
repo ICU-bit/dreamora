@@ -225,8 +225,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const onMemoryRemoved = (scope: Parameters<DreamoraAutoExtractor['notifyMemoryRemoved']>[0], body: string | undefined): void => {
       extractor?.notifyMemoryRemoved(scope, body)
     }
+    const onMemoryCorrected = (scope: Parameters<DreamoraAutoExtractor['notifyMemoryCorrected']>[0], body: string | undefined): void => {
+      extractor?.notifyMemoryCorrected(scope, body)
+    }
 
-    const tools = createDreamoraTools({ store, resolver, workspaces, sessionQuery, lastUserSeq, onMemoryRemoved })
+    const tools = createDreamoraTools({ store, resolver, workspaces, sessionQuery, lastUserSeq, onMemoryRemoved, onMemoryCorrected })
     for (const tool of tools) {
       ctx.tools.register(tool)
     }
@@ -349,6 +352,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         sessionQuery,
         dataAdmin,
         onMemoryRemoved,
+        onMemoryCorrected,
         getAutomationStatus: () => automationService.status(),
         isMainSession: (sessionId) => {
           try {

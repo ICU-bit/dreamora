@@ -68,6 +68,8 @@ export interface DreamoraAdminHttpDeps {
   readonly listMainSessionIds: () => readonly string[]
   /** Optional hook after successful manual deletion so background auto-extraction invalidates queued work. */
   readonly onMemoryRemoved?: (scope: Scope, deletedBody: string | undefined) => void
+  /** Optional hook after successful manual correction so background auto-extraction invalidates stale work. */
+  readonly onMemoryCorrected?: (scope: Scope, previousBody: string | undefined) => void
   /** Optional alpha.2 automation/governor status snapshot included in `overview`. */
   readonly getAutomationStatus?: () => unknown
 }
@@ -324,12 +326,14 @@ async function handleEndpoint(
       const r = resolveScoped(deps, body, { createProject: false })
       if (!r.ok) return r
       try {
+        const previousBody = (() => { try { return deps.store.get(r.scope, memoryId)?.body } catch { return undefined } })()
         const receipt = deps.store.correct(r.scope, memoryId, {
           eventId: randomUUID(),
           revision,
           ...(typeof body.body === 'string' ? { body: body.body } : {}),
           ...(preparedTags.value !== undefined ? { tags: preparedTags.value } : {}),
         })
+        if (receipt.outcome !== 'replayed') deps.onMemoryCorrected?.(r.scope, previousBody)
         return { ok: true, memoryId, revision: receipt.revision, outcome: receipt.outcome }
       } catch (error) {
         return coreFailureFromThrown(error, 'Failed to correct memory.')

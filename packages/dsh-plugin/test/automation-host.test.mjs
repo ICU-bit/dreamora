@@ -339,3 +339,79 @@ test("host integration: autoRecall=true injects memory via REAL Cordis agent/pre
 });
 
 
+
+test("host integration: dreamora_correct during in-flight model aborts stale batch write via real onMemoryCorrected wiring", async (t) => {
+  let releaseModel = () => {};
+  const gate = new Promise(r => { releaseModel = () => { r(undefined); }; });
+  let notifyStarted = () => {};
+  const startedP = new Promise(r => { notifyStarted = () => { r(undefined); }; });
+  let extractCalls = 0;
+  const fakeLlm = /** @type {import('../dist/index.js').HostLlmRuntimeLike} */ ({
+    async prepareCall(config) {
+      return {
+        config,
+        stream() {
+          extractCalls += 1;
+          if (extractCalls === 1) {
+            notifyStarted();
+            return (async function* () {
+              await gate;
+              const body = JSON.stringify({ candidates: [{ body: "旧内网缓存节点地址 192.0.2.44" }] });
+              yield { type: "block-start", index: 0, blockType: "text" };
+              yield { type: "text-delta", index: 0, text: body };
+              yield { type: "block-end", index: 0, block: { type: "text", text: body } };
+              yield { type: "usage", usage: { inputTokens: 30, outputTokens: 10 } };
+              yield { type: "finish", reason: { kind: "stop" } };
+            })();
+          }
+          const empty = '{"candidates":[]}';
+          return (async function* () {
+            yield { type: "block-start", index: 0, blockType: "text" };
+            yield { type: "text-delta", index: 0, text: empty };
+            yield { type: "block-end", index: 0, block: { type: "text", text: empty } };
+            yield { type: "finish", reason: { kind: "stop" } };
+          })();
+        },
+      };
+    },
+  });
+  const h = await createAutoHost(t, {
+    autoExtract: "host",
+    hostProvider: "dreamora-fake",
+    hostModel: "m",
+    extractionDebounceMs: 0,
+    enableAdminHttpApi: false,
+  }, { llm: fakeLlm });
+
+  const handle = h.addAgent("s-corr-host", "ws-1");
+  const saved = await h.callTool("dreamora_save", { body: "缓存节点初始配置", tags: [] }, handle.agent);
+  assert.equal(saved.isError, false);
+  const savedVal = saved.value;
+  assert.ok(savedVal !== null && typeof savedVal === "object" && !Array.isArray(savedVal));
+  const savedId = String(savedVal["memoryId"]);
+  const savedRev = Number(savedVal["revision"]);
+
+  h.emitUser(handle, "我们在讨论旧内网缓存节点地址的排查历史");
+  await startedP;
+
+  // Main agent corrects the memory while background model is in-flight (produces a DIFFERENT body candidate).
+  const corr = await h.callTool("dreamora_correct", { memoryId: savedId, revision: savedRev, body: "缓存节点已全部迁移到新内网", scope: "workspace" }, handle.agent);
+  assert.equal(corr.isError, false, JSON.stringify(corr));
+  releaseModel();
+
+  await waitFor(() => (h.rootCtx.get("dreamoraAutomation")?.status().extract?.invalidatedAfterDeleteOrRevoke ?? 0) >= 1, "in-flight batch invalidated by manual correction");
+  await new Promise(r => setTimeout(r, 80));
+
+  const store = MemoryStore.open(h.dbFile);
+  try {
+    const rows = store.list({ kind: "workspace", id: "ws-1" });
+    assert.ok(!rows.some(r => r.body.includes("192.0.2.44")), "stale candidate from pre-correction batch must NOT write after dreamora_correct");
+    assert.equal(rows.length, 1);
+    const onlyRow = rows[0];
+    assert.ok(onlyRow !== undefined);
+    assert.equal(onlyRow.body, "缓存节点已全部迁移到新内网");
+    assert.equal(onlyRow.revision, 2);
+  } finally { store.close(); }
+});
+
+

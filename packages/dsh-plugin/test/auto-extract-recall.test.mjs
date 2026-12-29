@@ -505,3 +505,71 @@ test("auto-recall: timeout/slow path returns original decision without injecting
   assert.equal(engine.snapshot().timeouts, 1);
 });
 
+
+test("notifyMemoryCorrected: in-flight correction invalidates stale batch but preserves later queued messages in same scope", async (t) => {
+  const fx = makeFixture(t);
+  fx.store.create(fx.scope, { memoryId: "m-corr-1", eventId: "ev-corr1", body: "默认缓存用 Redis", tags: [] });
+  let releaseModel = () => {};
+  const gate = new Promise((r) => { releaseModel = () => { r(undefined); }; });
+  let notifyStarted = () => {};
+  const startedP = new Promise((r) => { notifyStarted = () => { r(undefined); }; });
+  let round = 0;
+
+  const ex = makeExtractor(t, fx, async () => {
+    round += 1;
+    if (round === 1) {
+      notifyStarted();
+      await gate;
+      return { text: JSON.stringify({ candidates: [{ body: "默认缓存地址在旧内网段" }] }), provider: "p", model: "m", usage: null };
+    }
+    return { text: JSON.stringify({ candidates: [{ body: "后续新消息引入的新缓存规范条目" }] }), provider: "p", model: "m", usage: null };
+  });
+
+  ex.enqueueMessage({ sessionId: "s-main", origin: undefined, seq: 81, text: "正在聊默认缓存旧内网段地址部署细节问题" });
+  fx.recordWindow("s-main", 81, "正在聊默认缓存旧内网段地址部署细节问题");
+  const draining = ex.drainPending();
+  await startedP;
+
+  // User manually corrects memory while model is still running.
+  fx.store.correct(fx.scope, "m-corr-1", { eventId: "ev-corr-manual1", revision: 1, body: "默认缓存已改为进程内缓存" });
+  ex.notifyMemoryCorrected(fx.scope, "默认缓存用 Redis");
+
+  // Enqueue a NEW unrelated message AFTER correction — notifyMemoryCorrected must NOT wipe fresh queued text.
+  ex.enqueueMessage({ sessionId: "s-main", origin: undefined, seq: 82, text: "另外刚才补充一条新规范细节供后台异步提取" });
+  fx.recordWindow("s-main", 82, "另外刚才补充一条新规范细节供后台异步提取");
+
+  releaseModel();
+  await draining;
+
+  const bodies = fx.store.list(fx.scope).map(m => m.body);
+  assert.ok(bodies.includes("默认缓存已改为进程内缓存"));
+  assert.ok(!bodies.includes("默认缓存地址在旧内网段"), "stale in-flight batch must be invalidated by manual correction");
+  assert.ok(bodies.includes("后续新消息引入的新缓存规范条目"), "messages queued after correction must not be lost");
+});
+
+test("notifyMemoryCorrected: superseded body hash blocks model from re-extracting old statement as a brand-new memoryId", async (t) => {
+  const fx = makeFixture(t);
+  fx.store.create(fx.scope, { memoryId: "m-old-cache", eventId: "ev-oc1", body: "数据库主存储用 MySQL", tags: [] });
+  fx.store.correct(fx.scope, "m-old-cache", { eventId: "ev-oc-manual", revision: 1, body: "数据库主存储已迁移到 PostgreSQL" });
+  const ex = makeExtractor(t, fx, async () => ({
+    text: JSON.stringify({
+      candidates: [
+        { body: "数据库主存储用 MySQL" },
+        { body: "数据库迁移过程中保留了完整 binlog 校验记录" },
+      ],
+    }),
+    provider: "p",
+    model: "m",
+    usage: null,
+  }));
+  ex.notifyMemoryCorrected(fx.scope, "数据库主存储用 MySQL");
+
+  ex.enqueueMessage({ sessionId: "s-main", origin: undefined, seq: 91, text: "再聊一下之前数据库迁移到 PostgreSQL 时的一些细节" });
+  fx.recordWindow("s-main", 91, "再聊一下之前数据库迁移到 PostgreSQL 时的一些细节");
+  await ex.drainPending();
+
+  const list = fx.store.list(fx.scope);
+  assert.ok(!list.some(m => m.body === "数据库主存储用 MySQL"), "superseded MySQL statement must not be re-inserted as a new memory after correction");
+  assert.ok(list.some(m => m.body === "数据库主存储已迁移到 PostgreSQL" && m.revision === 2));
+  assert.ok(list.some(m => m.body === "数据库迁移过程中保留了完整 binlog 校验记录"), "unrelated valid candidate from same batch still saved");
+});

@@ -284,6 +284,15 @@ export class DreamoraAutoExtractor {
     }
   }
 
+  /** User manually corrected a memory: invalidate in-flight batches and block superseded body from re-insertion (keeps unrelated queued messages). */
+  notifyMemoryCorrected(scope: Scope, previousBody: string | undefined): void {
+    const key = this.scopeKey(scope)
+    this.scopeEpochs.set(key, this.epochOf(scope) + 1)
+    if (previousBody !== undefined && previousBody.trim() !== '') {
+      this.removedBodyHashes.set(sha256Hex(normalizeBodyForDedup(previousBody)), Date.now() + RECENT_REMOVAL_BLOCK_TTL_MS)
+    }
+  }
+
   private pruneRemovedHashes(now = Date.now()): void {
     for (const [hash, expiresAt] of this.removedBodyHashes) {
       if (expiresAt <= now) this.removedBodyHashes.delete(hash)

@@ -26,6 +26,8 @@ export interface ToolDeps {
   readonly lastUserSeq: ReadonlyMap<string, number>
   /** Optional hook after a successful manual forget so background auto-extraction can drop pending work. */
   readonly onMemoryRemoved?: (scope: Scope, deletedBody: string | undefined) => void
+  /** Optional hook after a successful manual correction so background auto-extraction drops stale batches and old body. */
+  readonly onMemoryCorrected?: (scope: Scope, previousBody: string | undefined) => void
 }
 
 const memoryViewSpec = {
@@ -329,12 +331,14 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
         if (!tagResult.ok) return failed(tagResult.code, tagResult.message)
         const resolved = deps.resolver.resolveScope(caller.sessionId, undefined, toSelector(args), { createProject: false })
         if (!resolved.ok) return failed(resolved.code, resolved.message)
+        const previousBody = (() => { try { return deps.store.get(resolved.scope, args.memoryId)?.body } catch { return undefined } })()
         const receipt = deps.store.correct(resolved.scope, args.memoryId, {
           eventId: randomUUID(),
           revision: args.revision,
           ...(args.body !== undefined ? { body: args.body } : {}),
           ...(tagResult.value !== undefined ? { tags: tagResult.value } : {}),
         })
+        if (receipt.outcome !== 'replayed') deps.onMemoryCorrected?.(resolved.scope, previousBody)
         return { ok: true, code: 'OK', message: '', memoryId: args.memoryId, revision: receipt.revision, outcome: receipt.outcome }
       } catch (error) {
         if (error instanceof MemoryError) return failed(error.code, memoryErrorMessage(error.code))
