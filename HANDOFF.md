@@ -1,12 +1,14 @@
 # Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
-## 最新交接（2026-12-30 续：v0.1.0 已发布并实测在线 URL 安装通过，目录 PR 已提交）
+## 最新交接（2026-12-30 终态：v0.1.0 Release 在线直链实测通过，目录 PR #28355 CI 绿，待维护者合并）
 
 - 用户已回复“我授权全部，去做吧”，对外动作全部获授权并已执行：
   - 本地提交 `333ef5367fa6c57953e8fd01e45546804219efca` 已推送 `origin/main`；tag `v0.1.0` 已推送。
   - GitHub Actions `Release DSH plugin`（run `52772152104`）一次跑通：tag 与 `packages/dsh-plugin/package.json` 版本 `0.1.0` 匹配校验、frozen-lockfile 安装、typecheck、打包、`package-manifest.test.mjs` 7 项契约测试、发布 Release 全部 success。
   - Release `https://github.com/ICU-bit/dreamora/releases/tag/v0.1.0` 为 `prerelease=false`、`draft=false`、`latest`；唯一附件固定名 `dreamora-dsh-plugin.tgz`，253,630 B，GitHub digest `sha256:08cca51d152c3915830577ef7d6d97ba328e7f4c2326c482b81594c9622bb9b2`。
   - 在线 URL 实测：在完全隔离的临时 `DSH_HOME` / `DSH_AGENTS_HOME` / pnpm store 中，用官方 `runPluginCommand` 执行 `add https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz`，安装成功、自动写入 `dsh.profile.bundles`、版本 `0.1.0`、0 运行时依赖；启动后 5 个 `dreamora_*` 工具全部激活，save/search 通过，启动与工具阶段 0 网络请求；真实 `~/.dsh` 与 `~/.agents` 元数据 diff 均为 0，临时 profile 已删除。用户真实 `desktop`/`web` profile 未改动。
+- 目录上架 PR：https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/28355 （编号 `#28355`，分支 `ICU-bit:add-dreamora-dsh-plugin`，fork `ICU-bit/awesome-dsh-plugin`）。仅新增 `data/plugins/ICU-bit__dreamora--packages-dsh-plugin.yml`（+7/-0），无 `npm:` 键、无注释、未改 README。官方 `PR check` 工作流 `check` 已跑完并 `SUCCESS`，`mergeable=MERGEABLE`、`state=OPEN`。后续只需维护者人工审核合并；合并后 `awesome-dsh-plugin.com/plugins.json` 自动重建，`dshmarket` 通常约 1 天内同步（可用 `curl https://awesome-dsh-plugin.com/plugins.json` 搜 `ICU-bit__dreamora` 验证）。注意：目录条目 `name` 为 `ICU-bit/dreamora#dsh-plugin`。
+- 以后发新版更新链路（已固化）：在 `packages/dsh-plugin/package.json` 升 `version` 为纯 `X.Y.Z` → 更新 HANDOFF/CHANGELOG 后 commit 推 `main` → 打并推 tag `vX.Y.Z`（必须等于 `v`+version，禁止 `-alpha`/`-rc` 后缀和勾 Pre-release）→ `.github/workflows/release.yml` 自动构建并发布/覆盖固定名 `dreamora-dsh-plugin.tgz` 到非 Prerelease 的 Latest Release。目录里的 `latest/download/dreamora-dsh-plugin.tgz` 不用改，用户端 `dshmarket` 会自动识别更新。若改提交 `main` 不要移动已发布的 `v0.1.0` tag。
 - 本批新发现并修复的本地打包坑：`tsdown` 设了 `clean: false`，本机 `packages/dsh-plugin/dist` 残留旧构建的 38 个未打包分模块 `.js`/`.map` 文件，被 `files:["dist"]` 带进本机包（337,114 B vs CI 干净包 253,630 B）。已在 `scripts/pack-dsh-plugin.mjs` 构建前清空 `packages/{dsh-plugin,core}/dist`，本机重打包后为 253,630 B 与 CI 一致。tag `v0.1.0` 保持不动（CI 干净环境打出的 Release 包本来就是干净的）。
 
 ## 历史交接（2026-12-30：0.1.0 上架包本地修复完成，当时未 commit）
