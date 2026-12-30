@@ -38,7 +38,7 @@ async function waitFor(cond, label) {
  * Mount real plugin on synthetic Cordis host (mirrors host-integration.test.mjs harness).
  * @param {import('node:test').TestContext} t
  * @param {Record<string, unknown>} pluginConfig
- * @param {{ llm?: unknown, seedDb?: (dbFile: string) => void }} [opts]
+ * @param {{ llm?: unknown, seedDb?: (dbFile: string) => void, databasePathTransform?: (nativePath: string) => string }} [opts]
  */
 async function createAutoHost(t, pluginConfig, opts = {}) {
   const rootDir = mkdtempSync(join(tmpdir(), "dreamora-auto-host-"));
@@ -76,9 +76,10 @@ async function createAutoHost(t, pluginConfig, opts = {}) {
 
   rootCtx.plugin(ToolsService);
   rootCtx.plugin({ name: nativeToolRegistry.name, inject: nativeToolRegistry.inject, apply: nativeToolRegistry.apply });
+  const configuredDbFile = opts.databasePathTransform !== undefined ? opts.databasePathTransform(dbFile) : dbFile;
   rootCtx.plugin(
     { name: dreamoraPlugin.name, inject: dreamoraPlugin.inject, Config: dreamoraPlugin.Config, apply: dreamoraPlugin.apply },
-    { databasePath: dbFile, ...pluginConfig },
+    { databasePath: configuredDbFile, ...pluginConfig },
   );
 
   await waitFor(() => dreamoraPlugin.TOOL_NAMES.every(n => rootCtx.get("tools")?.getAll().some(d => d.name === n)), "tools registered");
@@ -412,6 +413,103 @@ test("host integration: dreamora_correct during in-flight model aborts stale bat
     assert.equal(onlyRow.body, "缓存节点已全部迁移到新内网");
     assert.equal(onlyRow.revision, 2);
   } finally { store.close(); }
+});
+
+test("host integration: forward-slash absolute databasePath mounts and persists on Windows (issue #17)", async (t) => {
+  // 回归 #17：Windows 正斜杠绝对路径原本过配置校验却在 Core checkLocation 报 DATABASE_LOCATION。
+  const h = await createAutoHost(t, { enableAdminHttpApi: false }, {
+    databasePathTransform: (nativePath) => nativePath.replaceAll("\\", "/"),
+  });
+  const handle = h.addAgent("s-fwd-slash", "ws-1");
+  const saved = await h.callTool("dreamora_save", { body: "正斜杠数据库路径保存验证", tags: [] }, handle.agent);
+  assert.equal(saved.isError, false, `save via forward-slash databasePath failed: ${JSON.stringify(saved)}`);
+
+  // 用原生反斜杠路径重新打开同一库，确认插件确实写到了预期文件。
+  const store = MemoryStore.open(h.dbFile);
+  try {
+    const rows = store.list({ kind: "workspace", id: "ws-1" });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.body, "正斜杠数据库路径保存验证");
+  } finally { store.close(); }
+});
+
+test("host integration: host fallback route prefers extracting session route, most-recent order, and dispose cleanup (issue #18)", async (t) => {
+  // 回归 #18：空 hostProvider/hostModel 时，A/B 会话不同模型路由不得互相串用。
+  /** @type {Array<{ provider: string, model: string }>} */
+  const routesUsed = [];
+  const fakeLlm = /** @type {import('../dist/index.js').HostLlmRuntimeLike} */ ({
+    async prepareCall(config) {
+      routesUsed.push({ provider: String(config.provider), model: String(config.model) });
+      const text = '{"candidates":[]}';
+      return {
+        config,
+        stream() {
+          return (async function* () {
+            yield { type: "block-start", index: 0, blockType: "text" };
+            yield { type: "text-delta", index: 0, text };
+            yield { type: "block-end", index: 0, block: { type: "text", text } };
+            yield { type: "usage", usage: { inputTokens: 20, outputTokens: 5 } };
+            yield { type: "finish", reason: { kind: "stop" } };
+          })();
+        },
+      };
+    },
+  });
+  const h = await createAutoHost(t, {
+    autoExtract: "host",
+    hostProvider: "",
+    hostModel: "",
+    extractionDebounceMs: 0,
+    enableAdminHttpApi: false,
+  }, { llm: fakeLlm });
+
+  /** 通过真实 Cordis scoped waterfall 触发 pre-step，并带上宿主模型选择。 */
+  const observeRoute = async (/** @type {{ agent: any }} */ handle, /** @type {string} */ provider, /** @type {string} */ model) => {
+    const waterfall = Reflect.get(handle.agent.ctx, "waterfall");
+    await Reflect.apply(waterfall, handle.agent.ctx, [
+      "agent/pre-step",
+      {
+        agent: handle.agent,
+        messages: [],
+        modelSelection: { provider, model },
+        signal: new AbortController().signal,
+        turn: 1,
+        step: 1,
+      },
+      async () => ({ kind: "enter", messages: [] }),
+    ]);
+  };
+
+  const a = h.addAgent("s-route-a", "ws-1");
+  const b = h.addAgent("s-route-b", "ws-1");
+  const c = h.addAgent("s-route-c", "ws-1");
+
+  // 先记录 A 再记录 B，随后再次记录 A（A 最近活跃；Map 顺序应从 A,B 刷新为 B,A）。
+  await observeRoute(a, "p-a", "m-a");
+  await observeRoute(b, "p-b", "m-b");
+  await observeRoute(a, "p-a", "m-a");
+
+  // B 抽取：即使最近活跃路由是 A，也必须优先用 B 自己的 p-b/m-b（旧实现会错用第一个插入的 p-a/m-a）。
+  h.emitUser(b, "会话 B 的自然语言抽取必须使用会话 B 自己选定的模型路由配置");
+  await waitFor(() => routesUsed.length >= 1, "session B extraction call");
+  assert.deepEqual(routesUsed[0], { provider: "p-b", model: "m-b" });
+
+  // A 抽取：同样用自己的路由。
+  h.emitUser(a, "会话 A 的自然语言抽取也必须使用会话 A 自己选定的模型路由配置");
+  await waitFor(() => routesUsed.length >= 2, "session A extraction call");
+  assert.deepEqual(routesUsed[1], { provider: "p-a", model: "m-a" });
+
+  // 未记录过路由的会话 C：退到最近观察到的活跃会话（A 刚刷新过，应为 p-a/m-a）。
+  h.emitUser(c, "未记录路由的会话应当退到最近观察到的活跃主会话模型而不是最老缓存");
+  await waitFor(() => routesUsed.length >= 3, "unobserved session C fallback extraction call");
+  assert.deepEqual(routesUsed[2], { provider: "p-a", model: "m-a" });
+
+  // 销毁最近活跃的 A 后，缓存应清理 A，回退到次新的 B 路由（p-b/m-b）。
+  emitHost(h.rootCtx, "agent/disposed", { agent: a.agent });
+  const d = h.addAgent("s-route-d", "ws-1");
+  h.emitUser(d, "销毁最近会话后未记录路由的新会话应当回退到次新活跃模型路由");
+  await waitFor(() => routesUsed.length >= 4, "post-dispose fallback extraction call");
+  assert.deepEqual(routesUsed[3], { provider: "p-b", model: "m-b" });
 });
 
 

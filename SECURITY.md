@@ -1,6 +1,6 @@
 # Security policy
 
-Dreamora is a planned memory plugin. No supported release exists yet, so there is no installed product to assess for a vulnerability. This policy sets the safety boundary for public discussion during preparation. It does not promise a response time, a private email address, or a private GitHub vulnerability report.
+`@dreamora/dsh-plugin` v0.1.0 has been published, and later roadmap stages remain under development. This policy sets the safety boundary for public discussion and for assessing the published build. It does not promise a response time, a private email address, or a private GitHub vulnerability report.
 
 **Do not place vulnerability details, credentials or private data in a public issue or pull request.** Public feedback should refer only to the approved design or published repository material, with a safe, non-sensitive description. Do not post working exploits or attach memory databases, backups, exports, session transcripts, tokens, keys, screenshots containing such data, or host paths that identify a person.
 
@@ -20,4 +20,4 @@ Do not disclose real memory content to demonstrate these risks. A safe reproduct
 
 General defects that can be discussed without sensitive information can use the public [bug form](.github/ISSUE_TEMPLATE/bug_report.yml). A privacy question that does not contain sensitive material can be framed as a feature request. Neither form is a private channel. Before reporting, read the [privacy boundary](docs/en/development.md#7-model-configuration-cost-and-privacy): SQLite is not encrypted in the baseline and ordinary file access is outside the proposed protection model.
 
-For conduct, see the [Code of Conduct](CODE_OF_CONDUCT.md). At this preparation stage there is no separate inbox for complaints or private evidence; do not publish them in an issue.
+For conduct, see the [Code of Conduct](CODE_OF_CONDUCT.md). There is currently no separate inbox for complaints or private evidence; do not publish them in an issue.

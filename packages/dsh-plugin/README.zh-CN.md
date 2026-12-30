@@ -54,6 +54,8 @@ dsh plugin --profile <profile名> remove @dreamora/dsh-plugin
 
 ## 数据位置与默认隐私边界
 
+自定义 `databasePath` 必须是绝对 `.sqlite` 路径（正斜杠或系统原生斜杠均可），且**必须位于 DSH 进程工作目录与插件安装目录之外**、父目录不含符号链接/重解析点；否则 Core 会拒绝并返回 `DATABASE_LOCATION`。插件打开前会先做一次路径规范化。
+
 `databasePath` 留空（默认）时，数据库位于系统用户数据目录（不在仓库里，也不在 `.dsh` 里）：
 
 - Windows：`%LOCALAPPDATA%\Dreamora\memory.sqlite`

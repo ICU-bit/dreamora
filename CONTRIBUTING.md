@@ -17,7 +17,7 @@ Thank you for helping shape a local-first memory system. The [independent SQLite
 
 **Code, tests, documentation or adapter:** start with a small, reviewable pull request. Separate unrelated changes. Follow the repository's license, contribution terms and any files or instructions added in the future for a particular area. Preserve technical decisions or argue explicitly for a change; do not silently weaken privacy, evidence or deletion requirements to make a feature simpler.
 
-**Bug report:** describe expected and actual behavior with the smallest safe example. Include relevant versions and evidence of the failure only after the release version exists. Until then, label design feedback as such rather than filing it as a confirmed implementation bug.
+**Bug report:** describe expected and actual behavior with the smallest safe example. For a released build, include the package version, DSH host version and OS. For unreleased repository revisions, give the commit hash; until a behavior ships in a release, label design feedback as such rather than filing it as a confirmed released-build bug.
 
 ## Review, security and conduct
 

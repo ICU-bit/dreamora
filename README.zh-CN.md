@@ -8,7 +8,7 @@
 [![Status: 0.1.0 上架准备](https://img.shields.io/badge/status-v0.1.0%20(release%20prep)-blue.svg)](ROADMAP.md)
 [![DSH 兼容](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(实测%200.4.0--rc.2)-4C8BF5.svg)](docs/zh-CN/dsh-adapter.md)
 [![Node 运行时](https://img.shields.io/badge/Node%20runtime-%3E%3D24.22.3-339933.svg?logo=node.js&logoColor=white)](packages/dsh-plugin/package.json)
-[![测试](https://img.shields.io/badge/适配器测试-98%2F98%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
+[![测试](https://img.shields.io/badge/适配器测试-100%2F100%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
 
 [English](README.md) · [路线图](ROADMAP.md) · [适配层契约与配置](docs/zh-CN/dsh-adapter.md) · [完整中文设计稿](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
@@ -147,8 +147,8 @@ dsh plugin --profile <profile名> add https://github.com/ICU-bit/dreamora/releas
 | 验证层 | 命令 | DSH `0.4.0-rc.2` 实测结果 |
 | --- | --- | --- |
 | 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；打包后宿主 `dist/index.js` 约 219 KB、客户端 `dist/client.js` 约 285 KB |
-| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **98/98 全过**（16 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
-| Desktop 内置 Node v24.22.3 复跑 | Desktop 内置 `node.exe --test` 跑 Core+适配器 | 共 133 项：**132 通过、0 失败、1 POSIX 跳过**（适配器 98/98 全过） |
+| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **100/100 全过**（16 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
+| Desktop 内置 Node v24.22.3 复跑 | Desktop 内置 `node.exe --test` 跑 Core+适配器 | 共 135 项：**134 通过、0 失败、1 POSIX 跳过**（适配器 100/100 已在 Node v24.22.3 实测全过） |
 | 固定名 Release 包打包 | `pnpm run pack:plugin` | 产出 `artifacts/dreamora-dsh-plugin.tgz`（337,114 B），包含双语 README/LICENSE/`cordis.patch.yml`，不含截图，`pnpm-lock.yaml` diff 为 0 |
 | 真实 DSH 组合根冒烟 | `pnpm run smoke:dsh` | **5/5 场景**（`ws` 43 项、`bare` 12、`ws-reboot` 10、`install` 9、`web` 20）全过；官方 `runPluginCommand` 离线装卸；外网尝试 0 |
 | 完整浏览器真人鼠标 E2E | `pnpm run smoke:web-browser` | 完整 `dsh-web-app` + 无头 Edge **19/19 项**全过（跳过模型引导、增改查/搜索/来源/导入导出/版本冲突/二次删除、WS 101），`realHomeDiffs=0` |

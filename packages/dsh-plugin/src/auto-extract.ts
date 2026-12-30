@@ -427,6 +427,7 @@ export class DreamoraAutoExtractor {
       let modelText = ''
       try {
         const res = await this.deps.governor.complete({
+          sessionId,
           system: EXTRACTION_SYSTEM_PROMPT,
           user: userPrompt,
           maxTokens: this.deps.maxOutputTokens,

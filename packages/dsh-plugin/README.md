@@ -54,6 +54,8 @@ Removing the plugin unregisters its tools, routes, and commands, and **keeps you
 
 ## Data location and privacy defaults
 
+A custom `databasePath` must be an absolute `.sqlite` path (forward or native slashes) **outside both the DSH process working directory and the plugin install directory**, with no symlink/reparse-point parent components; otherwise Core refuses it with `DATABASE_LOCATION`. Paths are normalized once before opening.
+
 When `databasePath` is left empty (default), the database lives in your OS user-data directory — outside the repository and outside `.dsh`:
 
 - Windows: `%LOCALAPPDATA%\Dreamora\memory.sqlite`

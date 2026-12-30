@@ -28,6 +28,8 @@ export interface ModelCompletionRequest {
   readonly signal?: AbortSignal
   /** 可选思考深度（如 low/medium/high）；空或 undefined 时不发送该参数。 */
   readonly reasoningEffort?: string
+  /** 触发本次后台调用的会话 id（用于 host 回退路由优先匹配当前会话）；仅内部路由使用，不发送给模型。 */
+  readonly sessionId?: string
 }
 
 export interface BackgroundModelSource {
@@ -106,7 +108,7 @@ export function createHostModelSource(deps: {
   model: string
   /** 实时路由读取器（配置热更新时返回最新 hostProvider/hostModel）。 */
   getRoute?: () => { readonly provider: string; readonly model: string }
-  resolveFallbackRoute?: () => HostRoute | undefined
+  resolveFallbackRoute?: (sessionId?: string) => HostRoute | undefined
 }): BackgroundModelSource {
   return {
     kind: 'host',
@@ -118,7 +120,7 @@ export function createHostModelSource(deps: {
       const liveRoute = deps.getRoute?.()
       const explicitProvider = (liveRoute?.provider ?? deps.provider).trim()
       const explicitModel = (liveRoute?.model ?? deps.model).trim()
-      const fallback = explicitProvider === '' || explicitModel === '' ? deps.resolveFallbackRoute?.() : undefined
+      const fallback = explicitProvider === '' || explicitModel === '' ? deps.resolveFallbackRoute?.(request.sessionId) : undefined
       const provider = explicitProvider !== '' ? explicitProvider : fallback?.provider
       const model = explicitModel !== '' ? explicitModel : fallback?.model
       if (provider === undefined || model === undefined || provider.length === 0 || model.length === 0) {

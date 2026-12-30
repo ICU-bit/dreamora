@@ -1,5 +1,5 @@
 import { mkdirSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { MemoryStore, defaultDatabaseFilename } from '@dreamora/core'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -82,16 +82,30 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
 
   let store: MemoryStore
   let mapFile: string
+  let dbFilePath: string
   if (cfg.databasePath !== '') {
     if (!isAbsolute(cfg.databasePath) || !cfg.databasePath.toLowerCase().endsWith('.sqlite')) {
       throw new Error('Dreamora config.databasePath must be an absolute path ending in .sqlite')
     }
-    mkdirSync(dirname(cfg.databasePath), { recursive: true })
-    store = MemoryStore.open(cfg.databasePath)
-    mapFile = join(dirname(cfg.databasePath), 'dreamora-project-bindings.json')
+    // Core checkLocation 要求 resolve(filename) === filename；先规范化一次（兼容 Windows 正斜杠路径）。
+    dbFilePath = resolve(cfg.databasePath)
+    mkdirSync(dirname(dbFilePath), { recursive: true })
+    try {
+      store = MemoryStore.open(dbFilePath)
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'DATABASE_LOCATION') {
+        throw new Error(
+          `DATABASE_LOCATION: databasePath must be a canonical local .sqlite path outside the process working directory and plugin install directory, without symlinks/reparse points (${dbFilePath})`,
+          { cause: error },
+        )
+      }
+      throw error
+    }
+    mapFile = join(dirname(dbFilePath), 'dreamora-project-bindings.json')
   } else {
     store = MemoryStore.openDefault()
-    mapFile = join(dirname(defaultDatabaseFilename()), 'dreamora-project-bindings.json')
+    dbFilePath = defaultDatabaseFilename()
+    mapFile = join(dirname(dbFilePath), 'dreamora-project-bindings.json')
   }
 
   try {
@@ -134,16 +148,15 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const resolver = new ScopeResolver({ workspaces, bindings, enableProjectScope: cfg.enableProjectScope })
     const lastUserSeq = new Map<string, number>()
     const lastRouteBySession = new Map<string, { provider: string; model: string }>()
-  const dbFilePath = cfg.databasePath !== '' ? cfg.databasePath : defaultDatabaseFilename()
-  const runtimeMonitor = createRuntimeMonitor({
-    getDbFilePath: () => {
-      try {
-        return statSync(dbFilePath).size >= 0 ? dbFilePath : null
-      } catch {
-        return null
-      }
-    },
-  })
+    const runtimeMonitor = createRuntimeMonitor({
+      getDbFilePath: () => {
+        try {
+          return statSync(dbFilePath).size >= 0 ? dbFilePath : null
+        } catch {
+          return null
+        }
+      },
+    })
     const isLocalOnlyScope = (scope: { kind: string; id: string }): boolean =>
       scope.kind === 'workspace' && cfg.localOnlyWorkspaceIds.includes(scope.id)
 
@@ -160,9 +173,14 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
           provider: cfg.hostProvider,
           model: cfg.hostModel,
           getRoute: () => ({ provider: cfg.hostProvider, model: cfg.hostModel }),
-          resolveFallbackRoute: () => {
-            // Prefer the most recently observed active main-session route when no explicit route is pinned.
-            const last = lastRouteBySession.values().next().value as { provider: string; model: string } | undefined
+          resolveFallbackRoute: (sessionId?: string) => {
+            // 优先使用本次抽取所属会话自己的路由；未知时再退到最近观察到的主会话路由。
+            if (sessionId !== undefined) {
+              const own = lastRouteBySession.get(sessionId)
+              if (own !== undefined) return own
+            }
+            let last: { provider: string; model: string } | undefined
+            for (const route of lastRouteBySession.values()) last = route
             return last
           },
         })
@@ -225,7 +243,9 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
             const ms = modelSelection as unknown as { provider?: unknown; model?: unknown }
             if (typeof ms?.provider === 'string' && typeof ms?.model === 'string' && ms.provider !== '' && ms.model !== '') {
               const sid = String(agent.session.id)
-              if (lastRouteBySession.size >= 512 && !lastRouteBySession.has(sid)) {
+              // Map 覆盖已有 key 不改变插入顺序；先删再写以刷新最近活跃顺序。
+              lastRouteBySession.delete(sid)
+              if (lastRouteBySession.size >= 512) {
                 const oldest = lastRouteBySession.keys().next().value
                 if (typeof oldest === 'string') lastRouteBySession.delete(oldest)
               }
@@ -330,6 +350,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     }, { global: true })
 
     ctx.on('agent/disposed', ({ agent }) => {
+      lastRouteBySession.delete(String(agent.session.id))
       liftMask(agent)
       return undefined
     }, { global: true })

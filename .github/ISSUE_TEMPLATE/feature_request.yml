@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for helping shape Dreamora. Design is approved but nothing is implemented or released. Clearly separate what exists or is approved from your proposal. Describe the problem in non-sensitive terms; use synthetic examples and never include real memories or credentials. See the [design](https://github.com/ICU-bit/dreamora/blob/main/docs/en/development.md) and [roadmap](https://github.com/ICU-bit/dreamora/blob/main/ROADMAP.md) first.
+        Thank you for helping shape Dreamora. `@dreamora/dsh-plugin` v0.1.0 is released, while later roadmap stages remain planned. Clearly separate shipped or approved behavior from your proposal. Describe the problem in non-sensitive terms; use synthetic examples and never include real memories or credentials. See the [design](https://github.com/ICU-bit/dreamora/blob/main/docs/en/development.md) and [roadmap](https://github.com/ICU-bit/dreamora/blob/main/ROADMAP.md) first.
   - type: textarea
     id: problem
     attributes:

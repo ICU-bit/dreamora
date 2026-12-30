@@ -1,5 +1,31 @@
 # Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
+## 最新交接（2026-12-30 深夜：社区 issue #17/#18/#19 分诊回复 + #17/#18 修复发版 v0.1.1，用户已选方案 B 授权）
+
+- **GitHub 社区分诊（账号 `xiaoyangxy6` 连发 #17、#18、#19）**：
+  - 三条均通过 `mcp__github_oauth__add_issue_comment` 发出英文回复（#17 `issuecomment-8226210161`、#18 `issuecomment-8226209891`、#19 `issuecomment-8226210713`），内容为先确认根因/边界、说明修复或后续讨论方向。
+  - 打标签调用 `issue_write(labels=...)` 时连接器弹出交互表单，**用户已在界面点击 Submit**，随后用 `list_issues` 核实标签已生效：#17 `["bug"]`、#18 `["bug"]`、#19 `["enhancement"]`。
+  - 未关闭任何 issue（#19 保持 OPEN 作 roadmap 讨论）。
+- **#17 修复（Windows 正斜杠 `databasePath` 报 `DATABASE_LOCATION`）**：
+  - 根因：Core `checkLocation()` 要求 `resolve(filename) === filename`，Windows `path.resolve('E:/...')` 输出反斜杠导致原样传入的 `cfg.databasePath` 比较失败；而 `apply()` 此前直接传未规范化的 `cfg.databasePath`。
+  - 改动 `packages/dsh-plugin/src/index.ts`：先校验 `isAbsolute` + `.sqlite`，再 `resolve(cfg.databasePath)` 一次得到 `dbFilePath`，统一用于 `mkdirSync`、`MemoryStore.open(dbFilePath)`、`mapFile`（`dreamora-project-bindings.json`）与 `runtimeMonitor` 的 `dbFilePath`；捕获 `code === 'DATABASE_LOCATION'` 重新抛出带明确原因（须在进程 cwd 与插件安装目录外、无符号链接/重解析点）的错误消息（保留 `DATABASE_LOCATION:` 前缀与 `cause`）。顺带修正原 137–146 行缩进。
+  - `config.ts` 的 `databasePath` schema 描述补充目录限制；`packages/dsh-plugin/README.md` 与 `README.zh-CN.md` 增加 `databasePath` 限制与规范化说明。**注意**：不要改在 `resolveConfig()` 里直接 `resolve(rawDb)`，否则会把相对路径转成绝对路径，绕过 `admin-config.ts:269` 的 `isAbsolute` 拦截（已有测试 `admin-config.test.mjs:326` 验证拒绝相对路径）。
+- **#18 修复（host `autoExtract` 回退路由错用最早缓存会话）**：
+  - 改动 `src/model-source.ts`：`ModelCompletionRequest` 新增可选 `sessionId`（仅内部路由用，不发模型）；`resolveFallbackRoute?: (sessionId?: string) => HostRoute | undefined`，空显式路由时调用 `deps.resolveFallbackRoute?.(request.sessionId)`。`ModelGovernor.complete` 原样透传 request，无需改 `model-guard.ts`。
+  - 改动 `src/auto-extract.ts`：`flushOne(sessionId)` 调 `governor.complete` 时传 `sessionId`。
+  - 改动 `src/index.ts`：`resolveFallbackRoute(sessionId)` 优先取 `lastRouteBySession.get(sessionId)`，取不到再遍历取 Map 最后一项（最近活跃）；`agent/pre-step` 观察者改为先 `delete(sid)` 再检查 512 上限驱逐再 `set(sid, ...)`，保证重复观察刷新插入顺序；`agent/disposed` 增加 `lastRouteBySession.delete(String(agent.session.id))`。
+- **第 3 项：清理过时“未发布”提示**：
+  - `.github/ISSUE_TEMPLATE/bug_report.yml`（顶部说明、dropdown 描述、observed 描述）、`feature_request.yml`（顶部说明）、`CONTRIBUTING.md`（Bug report 版本规则）、`SECURITY.md`（首段与 conduct 段去掉“无支持发布版本”表述，保留禁止公开漏洞利用/私密材料与无私人报告渠道的声明）、`CHANGELOG.md`（首段与新增 Unreleased 条目）均已改为符合 v0.1.0 已发布的表述。`packages/dsh-plugin/package.json` 版本保持 `0.1.0` 未动，`v0.1.0` tag 未动。
+  - 根 `README.md` / `README.zh-CN.md` 适配器测试徽章与计数更新为 **100/100**，Node v24.22.3 行更新为 135 项（134 过/1 跳过）。
+- **新增测试与验证计数**（`packages/dsh-plugin/test/automation-host.test.mjs` 新增 2 个测试，helper `createAutoHost` 新增可选 `databasePathTransform`）：
+  1. 正斜杠 `databasePath` 完整挂载 + `dreamora_save` 写入 + 原生反斜杠路径 `MemoryStore.open` 复核读到数据。
+  2. 双会话 `p-a/m-a` 与 `p-b/m-b` 各自抽取用各自路由（含 A 重复 pre-step 刷新顺序）+ 未观察路由会话 C 回退最近活跃的 A + `agent/disposed` 销毁 A 后新会话 D 回退到 B。
+  - 验证结果：Node **v26.15.1** 下 5 步 `tsc` typecheck 全 exit 0；Core 34 过/1 POSIX 跳过；适配器 **100/100 全过**（0 外网）。DSH 运行时 Node **v24.22.3** 下适配器也是 **100/100 全过**。
+- **本机环境坑（复现命令必须注意）**：
+  - 当前默认 PATH 的 `node` 是豆包沙箱的 **v22.23.2**，会导致本仓库 `automation-host.test.mjs` 出现 `Promise resolution is still pending but the event loop has already resolved`（测试 5 起被 parent cancel）。必须先执行 `$env:Path = 'C:\Program Files\nodejs;' + $env:Path`（该处是 **v26.15.1**）再跑 node/tsc。
+  - 全局 `pnpm` 12 自管理 symlink 损坏（`ERR_PNPM_STORE_DIR_REGISTER_PROJECT_CREATE_SYMLINK`），不要直接跑 `pnpm run typecheck`；它失败前还会往 `pnpm-lock.yaml` 头部注入 177 行 `@pnpm/exe` 污染内容（本次误触后已 `git checkout -- pnpm-lock.yaml` 还原并确认 lockfile 0 diff）。用 `node scripts/build-workspace.mjs` 编译，再直接 `node node_modules/typescript/bin/tsc ...` 跑 5 步 typecheck，用 `node --test "test/*.test.mjs"` 和 `node --test "packages/dsh-plugin/test/*.test.mjs"` 跑测试。
+- **安全边界与发版授权（用户已选 B）**：全程未读写真实 `~/.dsh` profile、`~/.agents` 配置（仅只读执行 DSH 运行时 `node.exe` 与 `C:\Program Files\nodejs`）。用户已明确回复 **B**，授权：版本号升 `0.1.1`（`package.json` 已改，lockfile 无需改版本号且已确认 0 diff）→ 本地 commit（含本 HANDOFF，提交信息 `fix(plugin): normalize databasePath and per-session host fallback route`）→ push `main` → 打并 push `v0.1.1` tag（禁止移动 `v0.1.0` tag）触发 Release 工作流 → 等 Release 非 Prerelease/Latest 且附件 `dreamora-dsh-plugin.tgz` 生成 → 隔离临时 profile 在线 URL 安装验证 → 在 #17/#18 追加已修复版本说明（附 v0.1.1 Release 链接）。若本机 `git push` 被 reset/TLS 超时，按 `github-push-via-cloud-vm` 经验走 git bundle + FileBatchUpload 到云主机 `vm` 代推（保留原 commit 哈希），并用 `gh auth token` 临时凭据推送后清理临时目录。
+
 ## 最新交接（2026-12-30 终态：v0.1.0 Release 在线直链实测通过，目录 PR #28355 CI 绿，待维护者合并）
 
 - 用户已回复“我授权全部，去做吧”，对外动作全部获授权并已执行：

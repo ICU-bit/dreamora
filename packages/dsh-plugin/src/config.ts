@@ -93,7 +93,7 @@ export const ALL_CONFIG_KEYS = [...RELOAD_CONFIG_KEYS, ...LIVE_CONFIG_KEYS] as c
 export type DreamoraConfigKey = (typeof ALL_CONFIG_KEYS)[number]
 
 export const Config = z.object({
-  databasePath: z.string().default('').description('SQLite 数据库绝对路径（留空用默认路径）'),
+  databasePath: z.string().default('').description('SQLite 数据库绝对路径，需位于进程工作目录与插件安装目录之外（留空用默认路径）'),
   capturePrefixes: z.array(z.string()).default(['记住：', '记一下：']).description('规则采集前缀（前缀后正文写入当前工作区）').volatile(),
   maxBodyChars: z.number().default(1000).description('前缀采集正文最大字符数').volatile(),
   enableProjectScope: z.boolean().default(true).description('启用项目级记忆范围（重挂生效）'),

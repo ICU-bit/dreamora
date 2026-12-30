@@ -8,7 +8,7 @@
 [![Status: 0.1.0 release prep](https://img.shields.io/badge/status-v0.1.0%20(release%20prep)-blue.svg)](ROADMAP.md)
 [![DSH compatibility](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(tested%20on%200.4.0--rc.2)-4C8BF5.svg)](docs/en/dsh-adapter.md)
 [![Node runtime](https://img.shields.io/badge/Node%20runtime-%3E%3D24.22.3-339933.svg?logo=node.js&logoColor=white)](packages/dsh-plugin/package.json)
-[![Tests](https://img.shields.io/badge/adapter%20tests-98%2F98%20passing-brightgreen.svg)](docs/en/dsh-adapter.md#7-verified-vs-unverified)
+[![Tests](https://img.shields.io/badge/adapter%20tests-100%2F100%20passing-brightgreen.svg)](docs/en/dsh-adapter.md#7-verified-vs-unverified)
 
 [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Adapter Contract & Config](docs/en/dsh-adapter.md) · [设计文档（中文）](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
@@ -146,8 +146,8 @@ All commands below run against **isolated temporary directories** and assert zer
 | Layer | Command | Result on DSH `0.4.0-rc.2` |
 | --- | --- | --- |
 | Type check & build | `pnpm run typecheck` / `pnpm run build` | 5 `tsc` steps pass (strict + `checkJs` + client); bundled host `dist/index.js` ~219 KB, client `dist/client.js` ~285 KB |
-| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **98/98 pass** (16 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
-| Desktop bundled Node v24.22.3 re-run | Desktop bundled `node.exe --test` over Core + adapter | 133 tests total: **132 pass, 0 fail, 1 POSIX skip** (adapter 98/98 pass) |
+| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **100/100 pass** (16 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
+| Desktop bundled Node v24.22.3 re-run | Desktop bundled `node.exe --test` over Core + adapter | 135 tests total: **134 pass, 0 fail, 1 POSIX skip** (adapter 100/100 pass on Node v24.22.3) |
 | Fixed-name release tarball packing | `pnpm run pack:plugin` | Produces `artifacts/dreamora-dsh-plugin.tgz` (337,114 B) with bilingual READMEs/LICENSE/`cordis.patch.yml`, no screenshots, zero `pnpm-lock.yaml` diff |
 | Real DSH composition root smoke | `pnpm run smoke:dsh` | **5/5 scenarios** (`ws` 43 checks, `bare` 12, `ws-reboot` 10, `install` 9, `web` 20); official `runPluginCommand` offline install/remove; 0 egress |
 | Full browser E2E (real mouse clicks) | `pnpm run smoke:web-browser` | Full `dsh-web-app` + headless Edge **19/19 checks**, onboarding skip, CRUD/search/source/import/export/conflict/delete, WS 101, `realHomeDiffs=0` |

@@ -7,14 +7,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Dreamora is not released yet.** There is no installable build to test. For now, this form can report problems in the published design, documentation, or repository forms; design suggestions belong in the feature form.
+        **Reporting a bug:** `@dreamora/dsh-plugin` v0.1.0 has been released. Use this form for defects in a released build, or for problems in published design, documentation, or repository forms. Feature suggestions belong in the feature form.
 
         Do not include real memories, conversation transcripts, API keys, passwords, tokens, personal file paths, or screenshots that identify private information. Use a small, synthetic example that shows the issue. If details need to stay private, do not post them: read the [security policy](https://github.com/ICU-bit/dreamora/blob/main/SECURITY.md).
   - type: dropdown
     id: subject
     attributes:
       label: What are you reporting?
-      description: Choose the closest category. No build is released yet, so released-build behavior is not available for testing; design and repository issues are.
+      description: Choose the released-build category for bugs in an official release, or the closest documentation/design or repository category.
       options:
         - Documentation or design inconsistency
         - Repository form or content issue
@@ -33,7 +33,7 @@ body:
     id: observed
     attributes:
       label: What happened?
-      description: Describe the observed problem and why it differs from the relevant documented or announced behavior. If there is no released build, name the source and quote only non-sensitive wording.
+      description: Describe the observed problem and why it differs from the relevant documented or announced behavior. For documentation, design, or repository issues, name the source section.
       placeholder: A short description of the observable result.
     validations:
       required: true
