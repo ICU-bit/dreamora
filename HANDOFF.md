@@ -1,5 +1,13 @@
 # Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
+## 最新交接（2026-12-30 深夜·终态：v0.1.1 已发布、隔离冒烟全过、#17/#18 已回复修复版本）
+
+- 发版提交：`bc451a25dcac56dac6e5402c30907bb79d485128`（`fix(plugin): normalize databasePath and per-session host fallback route`）已推 `origin/main`；tag `v0.1.1` 指向该提交且未移动。
+- Release CI：GitHub Actions `Release DSH plugin` run `52785413660` 23 秒全部 success（含 tag==version 校验、frozen-lockfile、typecheck、pack、manifest 契约测试、发布 Latest Release）。Release `https://github.com/ICU-bit/dreamora/releases/tag/v0.1.1` 为 `isPrerelease=false`、`isDraft=false`、Latest；唯一附件 `dreamora-dsh-plugin.tgz` **254,965 B**，`sha256:70f47ad757da467acff4911df1f340dbd7e5999115a6d56045047d396d33d29b`。
+- 在线 URL 实测：从 `https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz` 下载的文件大小与 SHA-256 与 CI 附件完全一致，`package.json` version 为 `0.1.1`，解压后的 `dist/index.js` 确认包含 `databasePath must be a canonical local...` 报错与 `request.sessionId` 路由透传。
+- 本机 0.1.1 隔离冒烟 `node scripts/smoke-dsh-profile.mjs`（Node v26.15.1 编译）：本地 pack 出 **254,965 B** 与 CI 附件同大小；`ws`(43)、`bare`(12)、`ws-reboot`(10)、`install`(9，官方 `runPluginCommand add` + `remove`)、`web`(20) **5 场景全 PASS**，`networkAttempts=0`，真实 `~/.dsh` 与 `~/.agents` 元数据 diff 均为 **0**，临时目录已自动清理。注意跑冒烟前把 `C:\Program Files\nodejs` 放 PATH 最前（避开豆包沙箱 Node v22.23.2）。
+- GitHub 跟进：#17、#18 各追加了一条 v0.1.1 已修复说明（`issuecomment-8226481097`、`issuecomment-8226481178`，均附 Release 链接与测试证据）。**#17、#18、#19 当前全部保持 OPEN**，标签 #17/#18 `bug`、#19 `enhancement`；是否关闭 #17/#18 由用户/报告者决定。本文件本条记录由后续 `docs(handoff)` 提交推 main（不改 tag）。
+
 ## 最新交接（2026-12-30 深夜：社区 issue #17/#18/#19 分诊回复 + #17/#18 修复发版 v0.1.1，用户已选方案 B 授权）
 
 - **GitHub 社区分诊（账号 `xiaoyangxy6` 连发 #17、#18、#19）**：
