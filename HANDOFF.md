@@ -2,6 +2,13 @@
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
+## -3. 最新批次（2026-12-30 晚·GitHub 仓库主页与 About 同步焕新，用户要求「同步更新GitHub主页面所有内容」）
+
+- **更新范围**：重写 `README.md` 与 `README.zh-CN.md` 的首屏状态块、里程碑表（beta.1 改为「进行中/部分已验证」，如实写明已装进真实 DSH Desktop profile 并与 28 个原有激活 bundle 共存）、scope 说明（管理 HTTP 无会话时 global 兜底）、v5 三标签玻璃 UI 完整功能说明、双模式设置/备份/搜索/无会话配置说明、`openai` 直填 Key/`reasoningEffort`/`openaiExtraHeaders` 说明、打包体积（`.tgz` 约 330 KB，宿主 bundle ~219 KB / client ~282 KB）与测试计数（适配器 **89/89，15 个文件**）、新增「真实 Desktop profile CDP 验收」矩阵行；英文 README 补齐原先缺失的 Memory Center 图形化设置章节。`ROADMAP.md` 顶部 Current state 同步为真实 Desktop 安装与 v5 UI 已落地、beta.1 部分验收中。
+- **主页配图（全新 2x 高清纯面板截图，已人工复核无左侧私人会话标题、无黑边）**：`docs/assets/memory-center.png`（默认「运行状态」仪表盘）、`docs/assets/monitor-fine.png`（精细化监控实时链路三卡 + 实时指标事件流，裁剪限制在可视滚动区交集内避免黑底）、`docs/assets/settings-center.png`（插件设置页即改即生效与玻璃开关）。旧 `memory-center.png`（早期 alpha.1 无头 Edge 最小 UI）已被真实 Desktop v5 仪表盘替换。
+- **链接落地页一致性**：`docs/zh-CN/dsh-adapter.md` 与 `docs/en/dsh-adapter.md` 顶部状态横幅与第 7 节开头同步为 2026-12-30 最新结论（89/89、14 路由、已装真实 Desktop profile），下方逐文件测试明细明确标注为历史 alpha.1/alpha.2 快照保留。
+- **GitHub About / Topics**：通过已登录 `gh`（`ICU-bit`，`repo` scope）`gh api` 更新仓库 `description`（点明已支持真实 Desktop profile、v5 玻璃三标签记忆中心、运行状态仪表盘与全量图形化设置）、`homepage` 保持仓库 README、`topics` 保留原有 10 个并核对（`dsh-plugin`, `deepseek-harness`, `long-term-memory`, `local-first` 等）。
+
 ## -2. 最新批次（2026-12-30 晚·记忆中心 v5 玻璃拟态仪表盘落地，Desktop 真机验收通过；用户已授权 commit + push，提交哈希以 `git log -1` 与 `origin/main` 核对）
 
 - **本批范围**：按用户确认的 HTML 预览稿 v5 落地到 `packages/dsh-plugin`：毛玻璃 `backdrop-filter: blur(22px) saturate(1.65)`、开关/分段器滑块/手风琴真 CSS transition（非 innerHTML 重建）、行内防御性说明收进 `?` 气泡、默认「运行状态」仪表盘 + 可勾选「精细化监控」（7 个真实监控模块 + 分组筛选 + 快照 diff 实时指标事件流）、「记忆管理」保留原功能、「插件设置」支持 `即改即生效`（默认）/ `手动保存` 双模式、深/浅色玻璃主题切换、标签热榜点击跳「记忆管理」过滤。

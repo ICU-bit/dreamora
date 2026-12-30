@@ -2,7 +2,7 @@
 
 [中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**状态：适配层已通过合成宿主测试、真实 DSH `0.4.0-rc.1` 隔离 profile 组合根冒烟（含跨进程重启、开放 turn fork 切点边界、官方 `dsh plugin` 底层安装器离线安装/卸载验收，以及第 5 个 `web` 场景在真实官方 `HostConnectionService` 与 `ClientModuleRegistry` 上验证记忆中心 HTTP 接口与客户端 bundle 收编分发）；最小「记忆中心」UI 与 owner-only HTTP 接口已实现。尚未在真实 `webServer` 端口与真实浏览器里跑 `dsh-web-app` 会话验收（含“跳过模型设置进入记忆中心”），未安装到用户真实 DSH profile，未达到发布的 alpha.1 版本。**
+**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **89/89 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
 
 `packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
@@ -148,7 +148,7 @@
 
 [中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**状态：适配层已通过合成宿主测试、真实 DSH `0.4.0-rc.1` 隔离 profile 组合根冒烟（含跨进程重启、开放 turn fork 切点边界、官方 `dsh plugin` 底层安装器离线安装/卸载验收，以及第 5 个 `web` 场景在真实官方 `HostConnectionService` 与 `ClientModuleRegistry` 上验证记忆中心 HTTP 接口与客户端 bundle 收编分发）；最小「记忆中心」UI 与 owner-only HTTP 接口已实现。尚未在真实 `webServer` 端口与真实浏览器里跑 `dsh-web-app` 会话验收（含“跳过模型设置进入记忆中心”），未安装到用户真实 DSH profile，未达到发布的 alpha.1 版本。**
+**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **89/89 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
 
 `packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
@@ -302,7 +302,8 @@
 
 - 根目录 `pnpm run typecheck` 通过（共 5 步 `tsc`：Core 源码声明、Core 测试 `checkJs`、适配器宿主源码声明、适配器测试 `checkJs`、客户端 `tsconfig.client.json` 严格检查 `src/client/**/*.ts(x)`，含 `checkJs` 零错误；第三方 `.d.ts` 内部检查通过 `skipLibCheck: true` 跳过）。
 - Core 原有 35 项测试：**34 通过、0 失败、1 跳过**（POSIX 文件权限用例在 Windows 预期跳过）。
-- 适配器测试共 63 项：**63 通过、0 失败、0 跳过**（11 个测试文件）：
+- **最新适配器测试总数（2026-12-30，以此为准）：15 个测试文件共 89 项，89 通过、0 失败、0 跳过**（在早期套件基础上新增 `admin-config.test.mjs`、`settings-ui.test.mjs`、`save-capture-regression.test.mjs`、`ui-v5-monitor.test.mjs` 及扩充后的 `http-api.test.mjs` 14 路由与 `memorySummary` 测试；宿主/测试/客户端三套 `tsc` 全 0 错误；真实 Desktop profile CDP 验收通过且 0 付费模型调用）。下方逐文件条目为早期 alpha.1/alpha.2 历史测试明细，保留作追溯参考：
+- 历史基线（alpha.2 收口时 11 个测试文件共 63 项，已被上方 89 项全过取代）：
   - `security-locator.test.mjs`（5 项）：秘密过滤（含全角/半角分隔符与误报规避）、Core 长度/标签边界、locator 严格解析、真人消息过滤、确定性 UUID 与配置校验。
   - `scope-bindings.test.mjs`（2 项）：workspace 只认 `resolveBySession` 归属、删除重建不复用、global 显式且要求主会话归属；project UUID 绑定、越界拒绝、跨工作区隔离、Core store 层隔离、损坏绑定文件只隔离 project。
   - `source-revocation.test.mjs`（4 项）：基线可读与未关联不调 `readEvent`；来源工作区删除/global 跨工作区拒绝/会话迁移/会话删除/调用方工作区删除全部 fail-closed 且不泄露 `secret-host-path`；子智能体、fork 继承前缀、`form` 注入等全部拒绝；`readEvent` 异步等待期间撤权的 TOCTOU 复核拦截。

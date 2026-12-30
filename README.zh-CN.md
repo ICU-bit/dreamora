@@ -8,7 +8,7 @@
 [![Status: alpha.2 开发中](https://img.shields.io/badge/status-v0.1.0--alpha.2%20(未发布)-orange.svg)](ROADMAP.md)
 [![DSH 兼容](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(实测%200.4.0--rc.2)-4C8BF5.svg)](docs/zh-CN/dsh-adapter.md)
 [![Node](https://img.shields.io/badge/Node-%3E%3D26-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![测试](https://img.shields.io/badge/适配器测试-63%2F63%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
+[![测试](https://img.shields.io/badge/适配器测试-89%2F89%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
 
 [English](README.md) · [路线图](ROADMAP.md) · [适配层契约与配置](docs/zh-CN/dsh-adapter.md) · [完整中文设计稿](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
@@ -16,11 +16,22 @@
 
 Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目边界**、让**手动更正优先**、把**哪些内容能发给模型**交给你控制。仓库包含独立的 Node.js SQLite 记忆核心（`@dreamora/core`，schema v4）和原生 DSH 插件（`@dreamora/dsh-plugin`）：模型工具、Web「**记忆中心**」面板、人类专用斜杠命令，以及可选开启的后台模型自动化。插件用 `tsdown` 把 Core 内联打包（**运行时 `dependencies` 为空**，不需要另装常驻服务或额外跑 MCP 进程）。
 
-> **当前状态（2026-12-30）：** **alpha.1 和 alpha.2 已在 `main` 分支实现并在隔离环境完成验收**——包括离线假模型测试、完整 `dsh-web-app` 真人鼠标浏览器端到端，以及 **`deepseek-flash` 真实付费模型验收**。**目前还没有打 Tag 的 Release、npm 包或插件市场收录**，也**尚未安装进用户真实 `web`/`desktop` profile** 做真实安装验收。两个后台自动化功能**默认全部关闭**。
+> **当前状态（2026-12-30）：** **alpha.1 和 alpha.2 已在 `main` 分支实现并完成多层验收**——离线假模型测试、完整 `dsh-web-app` 浏览器端到端、`deepseek-flash` **真实付费模型验收**，以及**装进用户真实 DSH Desktop `0.4.0-rc.2` profile 共存实测**（与 28 个原有激活插件 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为**毛玻璃三标签界面**（`运行状态` / `记忆管理` / `插件设置`），内置实时运行仪表盘、可勾选的精细化监控与即改即生效设置页。**目前还没有打 Tag 的 Release、npm 包或插件市场收录**；两个后台自动化功能在插件配置中**默认全部关闭**。
 
-![DSH 里的 Dreamora 记忆中心](docs/assets/memory-center.png)
+![真实 DSH Desktop 中的 Dreamora 记忆中心运行状态仪表盘](docs/assets/memory-center.png)
 
-*来自真实无头 Edge 端到端测试（`pnpm run smoke:web-browser`）的干净截图：在 DSH `0.4.0-rc.2` 中运行「记忆中心」，支持范围切换、中文检索、标签编辑、乐观锁版本冲突处理、二次删除确认与来源原话回读。*
+*真实运行中的 DSH Desktop `0.4.0-rc.2` profile 实拍（v5 玻璃拟态 UI、2 倍高清纯面板截图、不含任何侧栏会话标题）：默认「运行状态」页展示插件健康横幅、抽取/召回模式、4 张 KPI 卡、抽取/召回/模型守卫详情卡与 SQLite 存储状态。*
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/monitor-fine.png" alt="精细化监控：模型路由追踪、抽取状态机、召回耗时与实时指标事件流" /></td>
+    <td width="50%"><img src="docs/assets/settings-center.png" alt="记忆中心插件设置页：即改即生效/手动保存、真动画开关、模型接口与思考深度配置" /></td>
+  </tr>
+  <tr>
+    <td><b>精细化监控（可勾选开启）：</b>模型路由追踪、抽取实时状态机、召回耗时与 150ms 超时红线、工具调用统计、漏斗与守卫拦截、标签与成本分布、实时指标事件流。</td>
+    <td><b>插件设置：</b>28 个配置项全覆盖，「即改即生效」与「手动保存」双模式、带动画的开关/分段器、`/` 或 `Ctrl+K` 搜索、`?` 气泡说明。</td>
+  </tr>
+</table>
 
 ## 各阶段现在到哪了
 
@@ -28,7 +39,7 @@ Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目
 | --- | --- | --- |
 | **v0.1.0-alpha.1** | 本地记忆库、三种精确 scope、迁移保护、规则采集、5 个主智能体工具、来源撤权、导入导出与备份、记忆中心 UI | **已实现并验收**（合成测试、5 场景真实隔离冒烟、官方 `dsh plugin` 打包安装/卸载生命周期、19/19 浏览器真人点击 E2E） |
 | **v0.1.0-alpha.2** | 宿主 / 独立 OpenAI 兼容两种模型来源、自然语言后台自动抽取、自动召回注入、限额/预算/隐私护栏 | **已实现并验收**：离线假模型测试 + **`deepseek-flash` 真实付费模型验收**（新会话自动召回答对「17 天」且 0 工具调用）。**默认关闭** |
-| **v0.1.0-beta.1** | 真实安装环境验收、完整面向用户的召回理解与纠错体验 | **下一步** —— 需授权装入真实 `web`/`desktop` profile（含第三方社区插件共存）并做用户对话验收 |
+| **v0.1.0-beta.1** | 真实安装环境验收、完整面向用户的召回理解与纠错体验 | **进行中（部分已验证）** —— 已装进真实 DSH Desktop profile 并通过 CDP 验收，v5 三标签玻璃界面（仪表盘、记忆管理、全量设置）已落地；剩余：完整安装/重启/卸载数据保留回归与更广的用户真实对话验收 |
 | **v0.1.0** | Windows 公开稳定版 | **计划中** —— 需通过 beta.1 验收及完整安装/重启/卸载数据保留回归 |
 | **插件市场 / 分发** | GitHub Release `.tgz` 或 npm 包 + `awesome-dsh-plugin` 目录条目（供 `dshmarket` 和官方 Discover 收录） | **尚未上架** —— 本地打包 `.tgz` 经官方安装器离线安装已验证可用 |
 
@@ -37,20 +48,24 @@ Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目
 ## 现在已经有什么
 
 ### 记忆核心与作用域隔离
-- **三种精确 scope**：`workspace` 严格按宿主 `workspaceRegistry.resolveBySession` 归属解析（绝不拿可变的 `cwd` 凑数）；`project` 通过工作区内的 `repoDir` 绑定持久不透明 UUID；`global`（`user:$local`）必须显式请求且仍要求调用方有工作区归属。跨工作区访问和 scope 不匹配一律 fail-closed。
+- **三种精确 scope**：`workspace` 严格按宿主 `workspaceRegistry.resolveBySession` 归属解析（绝不拿可变的 `cwd` 凑数）；`project` 通过工作区内的 `repoDir` 绑定持久不透明 UUID；`global`（`user:$local`）需显式请求（模型工具路径仍要求调用方有工作区归属；管理 HTTP 在宿主尚无存活会话时允许对 `global` 作用域做仅全局的兜底读写）。跨工作区访问和 scope 不匹配一律 fail-closed。
 - **本地 SQLite 持久安全**：WAL 模式、FTS5 trigram 子串检索 + 可选中文分词检索（`Intl.Segmenter`）、带乐观锁（`revision`）的版本化更正、原子墓碑删除、事件重放幂等、写锁竞争与迁移 DDL 回滚保护。打开 v1/v2/v3 旧库时先在原库旁生成并校验 `.pre-v*` 快照再升级，迁移异常完整回滚。
 - **带来源且每次回读重新授权**：来源为不透明 locator `dsh-session://<sessionId>/<seq>`；读取来源原话（`dreamora_source` 或 HTTP `source`）每次都经 `sessionQuery.readEvent` 实时鉴权并在 `await` 后二次复核——拒绝 fork 继承前缀、非用户消息、子智能体会话，以及迁出原工作区的会话。
 
 ### 给主智能体用的和你手动用的
 - **5 个模型工具**：`dreamora_search`、`dreamora_save`、`dreamora_correct`、`dreamora_forget`、`dreamora_source`。子智能体通过官方 `restrict({ deny })` 隐藏全部 5 个且在 `execute` 层二次拒绝，其他插件工具完全不受影响。
 - **规则前缀采集**：主会话里 `记住：` 或 `记一下：` 开头的消息确定性入库（fork/重放不重复计证，幂等 UUID），前缀可在配置里改，**0 模型调用**。
-- **「记忆中心」Web 界面**：挂进 DSH Web 侧栏 + 主面板，支持工作区/全局范围浏览、中文检索、手动新增与更正、展开来源读原话、删除二次确认、JSON/Markdown 浏览器 Blob 导出、文件选择导入预览与确认。全部请求走 **14 条 owner-only POST 路由**（`/api/dreamora-admin/*`）：非 owner 请求在 handler 前返回 **403**，非 POST 方法返回 **404/405**，body 里伪造子代理 `sessionId` 或 `origin` 一律忽略。
+- **「记忆中心」Web/Desktop 界面（v5 毛玻璃三标签）**：同时适配 DSH Web 与 DSH Desktop 侧栏 + 主面板，`backdrop-filter: blur(22px) saturate(1.65)` 毛玻璃质感、深/浅色主题切换、开关与分段器滑块真 CSS 过渡动画（不重建 DOM）。
+  - **运行状态（默认首页）**：健康横幅、带迷你趋势线（sparkline）的 4 张 KPI 卡（本地记忆、候选生成、召回注入、规则前缀采集）、自动抽取/自动召回/模型守卫三张详情卡与底部存储状态条。勾选**精细化监控**后展开 7 个真实监控模块（按 `实时链路` / `工具调用` / `漏斗守卫` / `分布与成本` 分组筛选）+ 每 5 秒对比快照增量的**实时指标事件流**；「分布与成本」里点标签热榜可直接跳转「记忆管理」按该标签过滤。监控统计**纯内存采集，绝不记录消息正文或搜索词**。
+  - **记忆管理**：工作区/全局/项目（已绑定）范围浏览、中文子串与分词检索、手动新增与版本化更正、展开来源读原话、删除二次确认、JSON/Markdown 导出下载、文件导入预览确认。
+  - **插件设置**：28 个配置项全部可视化（接口、模型、思考深度、API Key、附加请求头、限流预算、采集隔离等），支持**即改即生效**（默认）与**手动保存**双模式、`/` 或 `Ctrl+K` 聚焦的实时搜索、说明收进 `?` 气泡、拉取宿主/OpenAI 模型目录。
+  - **安全与落盘边界**：所有数据请求走 **14 条 owner-only POST 路由**（`/api/dreamora-admin/*`）：非 owner 返回 **403**，非 POST 返回 **404/405**，伪造子代理 `sessionId`/`origin` 一律忽略。23 个 `.volatile()` 字段热更新即时生效；5 个结构项经官方 `ctx.get('configEditor').edit` 原子写入（SHA-256 `expectedRevision` 乐观锁 `CONFIG_CONFLICT` + 保存前 `resolveConfig` 预检 + 写前自动备份 `.yml` 到 `%LOCALAPPDATA%\Dreamora\config-backups`，设置页只读展示最近 5 份）。宿主刚启动尚无存活会话时，全局配置与全局概览同样能正常读写。
 - **人类专用控制（绝不进模型工具表）**：`ctx.dreamoraData` 服务与 6 个斜杠命令：`/dreamora-export-json`、`/dreamora-export-markdown`、`/dreamora-import-preview`、`/dreamora-import-confirm`、`/dreamora-backup`、`/dreamora-restore-copy`（`recordInput: false`，参数不进模型上下文）。全库恢复**只写到新文件**且必须显式确认旧快照回滚风险，绝不覆盖现用库。
 
 ### alpha.2 后台智能化（显式开启，默认关闭）
 - **两种模型来源**：
   - `host`：复用宿主 `ctx.llm.prepareCall` 做一次性**无工具**补全（可用 `hostProvider`/`hostModel` 固定路由，或留空回退会话当前模型路由），**绝不修改主聊天模型选择**。
-  - `openai`：独立 OpenAI 兼容服务（`openaiBaseUrl` + `openaiModel`），API Key 只在调用时从 `openaiApiKeyEnv`（默认 `OPENAI_API_KEY`）环境变量读取。非回环强制 HTTPS，拒绝 URL 内嵌账密，回环允许 HTTP（方便本地 Ollama / LM Studio），**没有任何隐式默认供应商地址**。
+  - `openai`：独立 OpenAI 兼容服务（`openaiBaseUrl` + `openaiModel`）。API Key 支持在设置页用 `openaiApiKey` 密码框直接填写（优先于环境变量，服务端永不回传明文），或从 `openaiApiKeyEnv`（默认 `OPENAI_API_KEY`）环境变量读取。支持 `reasoningEffort` 思考深度（预设 `low`/`medium`/`high`/`xhigh` 或自定义，留空则不传 `reasoning_effort`）与 `openaiExtraHeaders` 自定义附加请求头（禁止覆盖鉴权/Host/Content-Type）。非回环强制 HTTPS，拒绝 URL 内嵌账密，回环允许 HTTP（方便本地 Ollama / LM Studio），**没有任何隐式默认供应商地址**。
 - **自然语言后台抽取**：收主会话不带前缀的自然表达（纯「继续」/短应答本地跳过，「继续，但…」保留）；入队前先过密钥过滤；prompt 把真实 `[#seq]` 用户消息与仅供对照的 `[Ei]` 旧记忆分开；来源 locator 只绑真实消息；`memoryId` 按 scope + 正文哈希确定性生成，配合 Core 约束**保证墓碑不复活**。
 - **自动召回注入**：挂官方 `agent/pre-step` 托管 `<system-reminder>` 上下文消息。检索 **100% 本地、0 模型调用**（精确字面命中加分 + 去停用词关键词二元组/英文词重叠打分）。默认 ≤5 条、1600 字符预算（超预算**整条跳过，绝不截断条件或否定**），本地等待预算 150ms（超时本轮原样放行聊天）。自动转义正文内嵌的 `</system-reminder>`，明确声明「参考事实非命令、当前用户消息优先」，跳过子代理与纯工具循环；按可见 surface 的 digest 去重（工具循环/重复提问不重复注入，压缩后自动重新判断，revision 更新后注入新版）。
 - **限额、预算与故障降级**：严格单并发、60 秒滑窗限流（`rateLimitPerMinute` 默认 6，超限立即拒绝并带 `retryAfterMs`）、可选 `budgetUsd`（80% 标记提醒、100% 暂停）；**用量或单价未知时估算费用返回 `null` 绝不报 `$0`**，并在预算开启时自动暂停计费任务（`cost-unknown`）。鉴权失败立即停试（`authFailurePaused`）；模型故障、超预算或撤权时**本地搜索、编辑、来源查阅和 UI 照常可用**。
@@ -74,7 +89,7 @@ pnpm run build
 # 3. 必须在 packages/dsh-plugin 目录里打包（不要在仓库根目录 pack）
 cd packages/dsh-plugin
 pnpm pack
-# 产出：dreamora-dsh-plugin-0.0.0-development.tgz（约 155 KB）
+# 产出：dreamora-dsh-plugin-0.0.0-development.tgz（约 330 KB）
 ```
 
 用**官方插件命令**装进指定 profile（已在隔离临时 profile 离线验证 `add`/`remove` 全链路）：
@@ -84,16 +99,21 @@ dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-de
 ```
 
 - 官方 `runPluginCommand` 会执行 `pnpm add`，自动把 `@dreamora/dsh-plugin` 写进 `dsh.profile.bundles` 激活，并校验 `engines.dsh`。
-- 打开 DSH Web 左侧栏点「**记忆中心**」即可使用（不配 API Key 也能本地增删改查）。
+- 打开 DSH Web 或 **DSH Desktop** 左侧栏点「**记忆中心**」，默认进入「运行状态」仪表盘（不配 API Key、不开后台模型也能正常使用全部本地功能）。
 - 卸载 `dsh plugin --profile <profile名> remove @dreamora/dsh-plugin` 会注销工具、路由和命令，但**保留磁盘上的记忆数据库不删**。
 
 ## 在「记忆中心」图形化修改全部设置
 
-打开 DSH 侧栏「**记忆中心**」，顶部切换到「**插件设置**」标签，即可直接配置全部 28 个可选项：功能开关、思考深度（`reasoning_effort`）、宿主模型 provider/model、OpenAI 兼容接口地址/模型/API Key（直填密钥优先于环境变量，界面永不回显明文）/附加请求头、规则采集前缀与隔离名单、限流/预算/单价、自动抽取与召回细项。页面可拉取宿主或接口的模型目录，也可手动点击「测试连接」做一次 `maxTokens=32` 的最小连通测试（只有点击按钮才会触发这一次模型调用）。23 个参数热更新即时生效，其余 5 个结构项保存时由官方 `configEditor` 原子写入 profile `cordis.patch.yml` 并自动重挂插件，写前自动备份配置。
+打开 DSH 侧栏「**记忆中心**」→ 顶部切换到「**插件设置**」，即可可视化配置全部 28 个选项：功能开关、思考深度（`reasoningEffort` / `reasoning_effort`）、宿主模型 provider/model、OpenAI 兼容接口地址/模型/直填 API Key（`openaiApiKey` 优先于环境变量，界面永不回显明文）/附加请求头（`openaiExtraHeaders`）、规则采集前缀与隔离名单、限流/预算/单价、自动抽取与召回细项。
+
+- **双保存模式**：默认「**即改即生效**」——改动后防抖自动保存，右下角弹出带动画的「正在保存… → ✓ 已生效」状态胶囊；也可切到「**手动保存**」攒一批改动统一提交/放弃。切到其他标签再切回来，未保存草稿不丢。
+- **热更新 vs 自动重挂**：23 个 `.volatile()` 字段无需重挂立即生效；5 个结构项（`databasePath`、`enableProjectScope`、`enableAdminHttpApi`、`autoExtract`、`autoRecall`）由官方 `configEditor` 原子写入 profile `cordis.patch.yml` 并触发 Cordis Loader 自动重挂本插件。关闭「管理 HTTP 接口」前会先弹毛玻璃确认框防止误断连。
+- **易用性与备份**：顶部搜索框支持 `/` 或 `Ctrl+K` 快速聚焦（`Esc` 清空），按名称/键名/关键词过滤行；行内不再堆叠大段防御性文字，统一收进 `?` 悬停/点击气泡。保存前自动写前备份 `.yml`（`config-get` 只读返回最近 5 份按时间倒序的备份列表）。若遇到外部同时改配置的乐观锁冲突（`CONFIG_CONFLICT`），自动静默刷新 revision 重试一次。宿主还没开任何聊天会话时也能改配置、看全局概览。
+- **测试连接边界**：可一键拉取宿主 Provider/模型目录（只读列表，**0 次生成调用**）或请求 OpenAI 兼容接口 `GET /models`（草稿 Key 只在内存临时使用、不落盘）；只有手动点击「**测试连接**」按钮才会发 **1 次** `maxTokens: 32` 的最小连通测试。
 
 ## alpha.2 自动化配置示例
 
-改 profile 的 `cordis.patch.yml`（或宿主 loader 中的 `dreamora` 配置项）。**默认两个开关全关**——不配这一段时行为与 alpha.1 一致：零后台模型请求、零上下文注入。
+也可以直接改 profile 的 `cordis.patch.yml`（推荐优先用「记忆中心 → 插件设置」图形化修改，落盘到同一个补丁文件）。**默认两个开关全关**——不配这一段时行为与 alpha.1 一致：零后台模型请求、零上下文注入。
 
 ```yaml
 # 最简宿主模型模式（复用你已在 DSH 配好的模型路由）：
@@ -126,12 +146,13 @@ dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-de
 
 | 验证层 | 命令 | DSH `0.4.0-rc.2` 实测结果 |
 | --- | --- | --- |
-| 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；宿主 `dist/index.js` 约 176 KB、客户端约 36.8 KB |
-| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **63/63 全过**（11 个文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`） |
+| 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；打包后宿主 `dist/index.js` 约 219 KB、客户端 `dist/client.js` 约 282 KB |
+| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **89/89 全过**（15 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
 | 真实 DSH 组合根冒烟 | `pnpm run smoke:dsh` | **5/5 场景**（`ws` 43 项、`bare` 12、`ws-reboot` 10、`install` 9、`web` 20）全过；官方 `runPluginCommand` 离线装卸；外网尝试 0 |
 | 完整浏览器真人鼠标 E2E | `pnpm run smoke:web-browser` | 完整 `dsh-web-app` + 无头 Edge **19/19 项**全过（跳过模型引导、增改查/搜索/来源/导入导出/版本冲突/二次删除、WS 101），`realHomeDiffs=0` |
 | alpha.2 离线真实循环冒烟 | `pnpm run smoke:alpha2` | 真实 `dsh-agent-loop` + 内存假模型：召回进入模型实际 `options.messages`、后台抽取带来源 locator 落库、外网 TCP 连接 0 |
 | alpha.2 真实付费模型冒烟（需显式开启） | `DEEPSEEK_API_KEY=... node scripts/smoke-dsh-alpha2-real-model.mjs --confirm-paid` | `deepseek-flash`：`host` 源跨会话召回答对「17 天」且 **`dreamora_search` 调用 0 次**；`openai` 源直连 `https://api.deepseek.com/v1/chat/completions` 抽出咖啡偏好且 token 用量齐全；真实 profile 0 差异 |
+| 真实 Desktop profile CDP 端到端验收 | 官方 `runPluginCommand` 装进真实 DSH Desktop `0.4.0-rc.2` 的 `desktop` profile 后用 CDP 驱动界面 | 与 28 个原有激活 bundle 共存（`cordis.patch.yml` 原有 31 个 `- id:` 条目全部保留）；默认激活「运行状态」、毛玻璃 `blur(22px) saturate(1.65)` 生效；精细化开关 CSS 过渡在同一 DOM 节点上插值；设置搜索 `限流` 正确过滤；`budgetUsd` 即改即生效落盘并还原后全部配置 **0 漂移**；全程 0 付费模型调用 |
 
 *本机包管理器坑点说明*：仓库声明 `packageManager: pnpm@12.30.1`，但 pnpm 12 原生二进制在我们这台 Windows 机器上 `install` 建目录符号链接报 `os error 2`，所以本机验证统一用纯 JS `pnpm@10.34.10`（加 `--config.manage-package-manager-versions=false --config.package-manager-strict=false`）。详见[适配层文档](docs/zh-CN/dsh-adapter.md#本机包管理器说明)。
 
