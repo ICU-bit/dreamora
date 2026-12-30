@@ -1,160 +1,14 @@
 # DSH 宿主适配层（`@dreamora/dsh-plugin`）
 
-[中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
+[中文开发设计](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **91/91 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
+**最新状态（2026-12-30，0.1.0 上架准备）：** 插件包 `@dreamora/dsh-plugin` 已调整为公开版本号 **`0.1.0`**（去掉 `private`，带 `repository`/`homepage`/`bugs`），`engines.dsh` 为 `">=0.4.0-rc.1 <0.5.0"`、`engines.node` 修正为 **`"^24.22.3 || >=26.13.1"`**（Desktop 内置 Node v24.22.3 实测 trigram 与全量测试通过）；补齐子目录中英文 `README.md`/`README.zh-CN.md` 与 `screenshots.json`（3 张已脱敏面板截图放 `assets/`，不进安装包）；根目录新增 `pnpm run pack:plugin` 产出固定名 `dreamora-dsh-plugin.tgz` 及 GitHub Actions Release 工作流（推 `vX.Y.Z` 标签自动构建、上传固定附件并发布非 Prerelease 的 Latest Release）。本地 Node 26 适配器 **98/98 全过（16 个测试文件）**，Core 34 过/1 POSIX 跳过；5 场景隔离冒烟在 DSH `0.4.0-rc.2` 全过。**本地改动尚未 commit/push，GitHub Release 与 `awesome-dsh-plugin` 目录 PR 待用户授权后执行。**
 
-`packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
+`packages/dsh-plugin` 是DSH 插件包 `@dreamora/dsh-plugin`（`0.1.0`，Core 内联发布包），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
-**打包形态（单包双端：宿主 Node bundle + Web 客户端 bundle）**：`build` 依次执行 `tsc -p tsconfig.json --emitDeclarationOnly && tsdown && tsdown --config tsdown.client.config.mjs`（`tsdown@0.23.13`）。① 宿主侧 `tsdown.config.mjs` 把私有 `@dreamora/core` **内联**进单文件 `dist/index.js`（实测 **119,098 B** ≈ 119.1 KB，`.map` **225,533 B** ≈ 225.5 KB），所有 `@deepseek-ai/*` 与 `node:*` 保持 external，并有 `deps.onlyImport: [/^@deepseek-ai\//]` 构建期硬门禁。② 客户端侧 `tsdown.client.config.mjs`（`tsconfig.client.json` 独立严格类型检查）把 `src/client/index.ts` 打包为 `dist/client.js`（实测 **36,647 B** ≈ 36.6 KB），格式 CJS、由自定义插件包装成官方 `window.__ModuleLoader__.load({ id: "@dreamora/dsh-plugin", factory: ... })` 外壳，仅用 `deps.neverBundle: [/^react($|\/)/]` 把 `react` 与 `react/jsx-runtime` 外置（经宿主模块表 `require` 解析，实测仅这两个外部 require）。`package.json` 导出 `"./client": "./dist/client.js"` 并声明 `dsh.client`（`platform: "web"`，`inject: ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-slots"]`）。运行时 `dependencies` 仍为空，`@dreamora/core` 与 `react` 等均在 `devDependencies`（宿主自带 React）。8 个宿主 `peerDependencies` 全部 `optional: true`。在 `packages/dsh-plugin` 目录执行 `pnpm pack` 产出 **104,643 B**（约 104.6 KB）的 `.tgz`（含 `dist/index.js`、`dist/client.js`、`.d.ts`、`cordis.patch.yml`、`LICENSE`、`package.json`）。安装仍用官方 `dsh plugin --profile <name> add <绝对路径.tgz>`（本机隔离验证走 `runPluginCommand` + 纯 JS pnpm 10，未写真实 profile）。
+**打包形态（单包双端：宿主 Node bundle + Web 客户端 bundle）**：`build` 依次执行 `tsc -p tsconfig.json --emitDeclarationOnly && tsdown`（宿主 `target: node24`）`&& tsdown --config tsdown.client.config.mjs`（客户端 `target: es2022`）。宿主 `dist/index.js` 实测 **218,815 B**、map **431,061 B**，客户端 `dist/client.js` **284,966 B**；`dist/client.js` 仅外置 `react` 与 `react/jsx-runtime`，宿主 `dist/index.js` 不依赖 react。运行时 `dependencies` 为空，8 个 `peerDependencies` 全 `optional: true`（DSH peer 范围为 `>=0.4.0-rc.1 <0.5.0`）。根目录运行 **`pnpm run pack:plugin`** 先经 `scripts/build-workspace.mjs` 直接调用纯 Node pnpm（绕开全局 pnpm 12 损坏 store 与内层 shim），再在包目录 `pnpm pack` 并断言 `pnpm-lock.yaml` SHA-256 不变，输出 `artifacts/dreamora-dsh-plugin-0.1.0.tgz` 与固定名 `artifacts/dreamora-dsh-plugin.tgz`（**337,114 B**，SHA-256 `2b8a61a690ce7c2337947d555a82fed96f06762b6577fcecb5e9d70f002ae6a9`，含 `dist/`、双 README、`LICENSE`、`cordis.patch.yml`、`package.json`，不含 `assets/` 截图）。根因防护：`pnpm-workspace.yaml` 已设 `managePackageManagerVersions: false` 与 `packageManagerStrict: false`，阻止 pnpm 12 向 lockfile 注入 177 行 `@pnpm/exe`/`packageManagerDependencies` 垃圾文档。
 
-**验证边界（重要）**：验证分五层：①适配器单元/集成测试 **63 项全过**（11 个文件：10 个宿主/引擎测试文件共 58 项直接 import 打包后的 `dist/index.js`，含宿主组合根迁移失败保留旧库、模型来源/治理器/自动抽取/召回测试与宿主自动化集成测试；`client-ui.test.mjs` 5 项直接测真实 `dist/client.js` 在 Node `vm` 中的加载/槽位注册与 `react-dom/server` SSR 渲染）；②官方 `@deepseek-ai/dsh-app-boot` 在**临时隔离 `DSH_HOME` / `DSH_AGENTS_HOME`** 下启动真实 DSH `0.4.0-rc.1` 组合根，跑 **5 个子进程场景**（`ws` 43 项、`bare` 12 项、`ws-reboot` 10 项、`install` 9 项、`web` 20 项，全部 exit 0，命令 `pnpm run smoke:dsh`）；③第 4 个 `install` 场景对 `pnpm pack` tarball 调官方 `runPluginCommand` 离线 `add` → `boot` → `remove` → `boot`（`0.4.0-rc.2` 下 5 场景亦全过，tarball 155,418 B）；④第 5 个 `web` 场景在组合根里挂载**真实官方** `HostConnectionService` 与 `ClientModuleRegistry` 验证路由与 bundle 字节；⑤**完整 `dsh-web-app` 真实 `webServer` HTTP 端口 + 无头 Edge 真人鼠标点击浏览器端到端**（`pnpm run smoke:web-browser`，`scripts/smoke-dsh-web-browser.mjs`，19 项检查全过：socket 转发与 owner 鉴权、WS `/api/remote.mux` 101、跳过模型引导进入记忆中心、增改查/中文搜索/来源/导入导出 Blob 落盘/版本冲突/二次删除）。隔离冒烟全程屏蔽非回环外网连接且实测 0 次外网尝试、禁用模型标题/辅助模型行、0 模型调用，真实 `~/.dsh` 与 `~/.agents` 元数据 **0 差异**。本机桌面版与全局 npm CLI 当前均为 **`0.4.0-rc.2`**，插件 `engines.dsh >=0.4.0-rc.1 <0.5.0` 覆盖该版本，且完整浏览器 E2E 已在全局 `0.4.0-rc.2` 安装锚点上通过 19 项功能检查（另复核 `0.4.0-rc.1` 全绿）。旧文提到的 `~/.dsh` 宿主戳记 `0.3.0-rc.4` 是误读——它只是 `desktop` profile 里依赖 `@deepseek-ai/dsh-subagent-codex` 的版本号，本机宿主没有 `0.3.0-rc.4`。
-
-## 1. 复用的官方/成熟机制
-
-优先复用宿主公开接口，不扫描磁盘会话文件、不自行实现工具注册或权限隔离轮子，也不引入社区第三方记忆插件的冲突命名或路径哈希分库：
-
-| 能力 | 采用的宿主官方机制 | 明确不做的事 |
-| --- | --- | --- |
-| 工具定义与注册 | `@deepseek-ai/dsh-tools` 的 `defineTool`（含参数/输出 JSON Schema 校验与 `render`）+ `ctx.tools.register` | 不直接改写 `ctx.tools` 内部表，不用社区常见的 `memory_*` 前缀（统一用 `dreamora_` 避开撞名） |
-| 子智能体工具不可见 | 监听 `{ global: true }` 的 `agent/created` / `agent/disposed`（参考官方 `dsh-exec-host-policy` mask 模式），对 `origin !== undefined` 的 agent 调 `agent.ctx.get('tools').restrict({ deny: TOOL_NAMES })`，并用 `ctx.effect` 在卸载时释放 | 不改全局工具注册；`execute` 内部仍检查 `exec.agent.session.header.origin === undefined` 做第二道兜底 |
-| 当前工作区解析 | `ctx.workspaceRegistry.resolveBySession(SessionId)` 取当前认领会话的 `Workspace.id`；主目录用公开同步方法 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 并做 `realpathSync` | 不从 `session.header.cwd` 或路径推导 workspace/project ID，不按路径哈希分库 |
-| 真人消息判定 | `event.type === 'user/message'`、`data.source.kind === 'user'`、`data.source.form === undefined`、`origin === undefined`、`seq >= session.inheritedEventCount` | 不采信子智能体、fork/rewind 继承前缀、表单注入、工具输出或系统注入 |
-| 来源原文读取 | `await ctx.sessionQuery.readEvent({ sessionId, seq, before: 0, after: 0 })` | 不扫描 `~/.dsh/sessions` 或 JSONL 文件，不使用 `sessionReferenceResolver` 绕过校验，来源回退失败时不降级扫盘 |
-
-## 2. 三种精确 Scope 与失败关闭规则
-
-所有工具只接受**单个精确 scope**，不做跨 scope 合并，也绝不从 `project`/`workspace` 解析失败回退到 `global`。Scope 选择参数为 `scope: 'workspace' | 'project' | 'global'`（省略默认 `'workspace'`）与 `repoDir`（仅 `project` 使用）。
-
-1. **共同前置（fail-closed）**：调用者必须来自主会话（`exec.agent` 存在且 `origin === undefined`，`origin` 非空统一返回 `NOT_MAIN_SESSION` / `NO_AGENT`），且 `resolveBySession(sessionId)` 当前能找到认领该会话的工作区，其 `mainDirectory(envId)` 存在且为目录。任一不满足返回 `SCOPE_UNAVAILABLE`。**即使请求 `scope: 'global'` 也要求先解析出当前调用方工作区**，未归属会话不能碰任何记忆。
-2. **`workspace`**：ID 为当前 `Workspace.id`。工作区被删除、会话不再被该工作区认领（例如迁移到别的工作区）或工作区主目录环境失效时，读写立即拒绝，不按同名路径继承旧数据。工作区删除后同名目录重建会得到新 `WorkspaceId`，自然与旧 scope 隔离。
-3. **`project`**：必须显式传绝对 `repoDir`（开启 `enableProjectScope` 时）：
-   - `realpathSync(repoDir)` 必须是存在的目录（否则 `INVALID_REPO_DIR`）；
-   - 规范化后的目录必须落在当前工作区 `mainDirectory` 的 `realpath` 之内或等于它（Windows 大小写归一后按 `path.relative` 判定，越界返回 `REPO_OUTSIDE_WORKSPACE`）；
-   - 用 `ProjectBindings` 把 `(workspaceId, canonicalRepoDir)` 映射为随机 `randomUUID()` 作为 Core `project` scope ID。映射持久化在 SQLite 文件同目录的 `dreamora-project-bindings.json`（JSON `{ version: 1, bindings: [{ workspaceId, repoDir, projectId }] }`）：按 `workspaceId` 分层存放，写入用同目录临时文件（`mode: 0o600`）+ `renameSync` 原子替换，磁盘写成功后才更新内存；读取/搜索时若未绑定返回 `PROJECT_NOT_BOUND`（只读不创建绑定），仅 `dreamora_save` 允许新建绑定。绑定文件损坏、重复 `projectId` 或写入失败返回 `PROJECT_BINDINGS_UNAVAILABLE`；绑定损坏只影响 `project` scope，不影响 `workspace` 和 `global`。
-4. **`global`**：仅当调用方显式传 `scope: 'global'` 时解析为 Core `{ kind: 'global', id: 'user:$local' }`，用于跨项目的用户通用偏好。5 个工具的 `scope` 参数描述已收紧为明确要求：普通偏好默认写 `workspace` 或 `project`，**只有用户明确要求跨所有项目/工作区记住时才传 `global`**（单测与真机冒烟均对该文案契约做断言）。
-
-## 3. 五个主智能体工具（`dreamora_*`）
-
-每个工具入口先用 `requireMainSession` 拒绝非主会话调用（子智能体即使绕过 mask 直接调 `execute` 也会失败），并将 Core `MemoryError` 映射为不含路径/内部堆栈的安全文案。正文中正文上限遵循 Core 的 UTF-16 码元长度 `<= 2000`（不是字节数）。
-
-| 工具 | 关键参数 | 行为与限制 |
-| --- | --- | --- |
-| `dreamora_search` | `query`（必填）、`mode: 'substring' \| 'words'`、`limit`（1..20，默认 8）、`scope`、`repoDir` | 在**所选的那一个**精确 scope 内查 Core：默认 `substring` 走 `store.search`（字面 trigram/短词子串），`words` 走 `store.searchWords`（中文查询切词全命中）。`query` 限 1..2000 字符。project 未绑定时返回 `PROJECT_NOT_BOUND`，不自动建项目。 |
-| `dreamora_save` | `body`、`tags`、`memoryId`、`revision`、`scope`、`repoDir` | 不传 `memoryId` 新建（`store.create`，`memoryId`/`eventId` 用 `randomUUID()`，必须给 `body`）；传 `memoryId` 则更新（`store.update`，必须给整数 `revision`，可改 `body` 和/或 `tags`）。若当前会话已观察到真人消息（内存 `lastUserSeq` 表），自动附带最近一条真人消息的 locator 作为来源（更新时走 `addSources` 追加，不删旧来源）。 |
-| `dreamora_correct` | `memoryId`（必填）、`revision`（必填）、`body`、`tags`、`scope`、`repoDir` | 走 manual 通道 `store.correct`（`body` 和/或 `tags` 至少给一个），修正后旧 revision 的后台自动写入会冲突。 |
-| `dreamora_forget` | `memoryId`（必填）、`revision`（必填）、`scope`、`repoDir` | 走 `store.remove` 写墓碑，清除正文、标签和来源链接；同 ID 重放不会复活，旧 revision 写入冲突。只影响指定 scope。 |
-| `dreamora_source` | `memoryId`（必填）、`sourceId`（必填）、`scope`、`repoDir` | 读取该记忆已关联的某条 `message` 来源原文，每次调用重新鉴权（见第 4 节）。 |
-
-**敏感内容与格式防线**（`src/security.ts`）：正文与标签在写入/更正/规则采集前过滤：私钥块（`-----BEGIN ... PRIVATE KEY-----`）；GitHub token（`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` + ≥20 字符，`github_pat_` + ≥20 字符）；OpenAI 风格 `sk-` + ≥20 字符；AWS `AKIA` + 16 位；Slack `xox[baprs]-` + ≥10 字符；Google `AIza` + 35 字符；`password`/`passwd`/`密码`/`口令` 赋值（半角/全角 `:` 或 `=`，英文值 ≥4 字符、中文值 ≥3 字符）；以及通用密钥赋值 `api_key`/`apikey`/`secret-key`/`access_token`/`auth_token`/`refresh_token`/`client_secret`/`api_secret`（支持 `-`/`_` 分隔与半角/全角 `:`/`=`，非空值 ≥8 字符，避免误伤短数字如 `access_token = 1234`）。**注意**：不成赋值形式的自由文本 JWT、口头 Bearer 描述不在专用正则内，避免把“密码是什么”误判为赋值。拒绝时返回 `SENSITIVE_CONTENT`，只给类别标签、绝不回显秘密原文。标签做 `trim` + NFC + 去重，最多 32 个且每个 ≤64 字符。此过滤器是纵深防御启发式规则，**不是完备的秘密识别保证**；数据库本身未加密。
-
-### 3.1 人工数据交换与备份恢复（宿主服务 + 斜杠命令，不进模型工具表）
-
-按“全库快照/恢复不作为普通工具暴露、导入需预览确认”的安全红线，JSON/Markdown 导出、JSON 导入、全库备份与非破坏恢复副本**只**通过宿主侧 `dreamoraData` 服务（`ctx.get('dreamoraData')`）和人工斜杠命令提供，**不注册任何新的 `dreamora_*` 模型工具**（主会话模型工具数仍为 5）。实现位于 `src/exchange.ts`（纯管理逻辑 `createDreamoraDataAdmin`）与 `src/commands.ts`（命令定义与生命周期），`src/index.ts` 在 `apply` 内 `ctx.provide('dreamoraData', dataAdmin)` 并在卸载 effect 中先 `clearPending()` 再关库。
-
-- **宿主服务 `DreamoraDataAdmin` 接口**（除 `readImportFile`/`clearPending`/`pendingCount` 外均返回 `{ ok: true, ... } | Failure`，不抛未处理异常）：
-  - `exportJson` / `exportMarkdown`：按精确 scope（`workspace` 默认 / `global` / `project`+`repoDir`）返回内容字符串；`exportJsonToFile` / `exportMarkdownToFile` 要求目标绝对路径、扩展名严格为 `.json` / `.md`、父目录已存在，且通过同目录临时文件（`mode: 0o600`）+ `linkSync` 硬链接原子发布——**目标已存在一律返回 `FILE_EXISTS` 绝不覆盖**。
-  - `readImportFile`：仅接受绝对路径的 `.json` 普通文件（拒绝符号链接、目录、NUL、>64 MiB 文件），自动去 UTF-8 BOM；`previewImport` 调 Core `previewImport` 并返回 `breakdown`（`scopeMismatch` / `differentRecord` / `eventIdConflict` 三类冲突拆分）以及 `sensitiveRecords`（疑似含凭据格式的记录数，仅作警告不阻断用户主动导入本地文件）与单次预览 `token`。
-  - 预览确认安全边界：token 10 分钟有效（`IMPORT_PREVIEW_TTL_MS`）、**单次使用**（确认前先删缓存条目），缓存上限 `MAX_PENDING_IMPORTS = 8` 条且总文本 ≤20,000,000 UTF-16 码元；`confirmImport` 重新解析调用方当前 scope，若工作区/项目绑定自预览后变化则返回 `IMPORT_SCOPE_CHANGED` 拒绝，并校验缓存文本 SHA-256 后才调 Core `importJson`（Core 写事务内仍重新检查冲突：只增不覆盖、本地修改与删除墓碑永远优先、同记录回导幂等不加 revision）。
-  - `backupDatabase`：要求解析出调用方工作区后调 Core `store.backupTo` 做全库跨 scope 一致性快照（目标 `.sqlite` 必须尚不存在，活库不中断）；`restoreBackupCopy` 调 `MemoryStore.restoreBackup(..., { acknowledgeRollback: true })` **物化一份独立新 `.sqlite` 文件**，绝不替换或改动正在使用的活库，并在返回文案中明确警告“恢复旧快照可能重现快照后删除的记忆”。
-- **6 个斜杠命令**（语法中路径用双引号包住，可选尾部 scope 参数为 `workspace`（默认）/`global`/`project "<repoDir>"`）：
-
-  | 斜杠命令 | 输入参数 | 行为要点 |
-  | --- | --- | --- |
-  | `/dreamora-export-json` | `"<目标.json>" [scope...]` | 写新 JSON 文件，不覆盖已有文件 |
-  | `/dreamora-export-markdown` | `"<目标.md>" [scope...]` | 写只读 Markdown 副本，不回写记忆库 |
-  | `/dreamora-import-preview` | `"<源文件.json>" [scope...]` | 只读预览，输出冲突拆分、密钥警告计数与 `/dreamora-import-confirm <token>` |
-  | `/dreamora-import-confirm` | `<token>` | 单次确认执行；文案同时给出“实际新增 X 条（预览预计 Y 条）” |
-  | `/dreamora-backup` | `"<新备份.sqlite>"` | 全库一致性快照到新文件 |
-  | `/dreamora-restore-copy` | `"<源备份.sqlite>" "<新副本.sqlite>"` | 生成独立恢复副本，不碰活库 |
-
-- **命令层安全与生命周期**：全部 `recordInput: false`（`command/run` 事件不写入 `args`，本地路径与预览 token 不持久化进会话日志；`command/run`/`command/done` 本身是 log-only 事件，不进模型上下文）。所有 handler 经 `safeHandler` 包裹内部捕获全部异常返回 `{ kind: 'error', text }`（宿主 `CommandRuntime.execute` 遇未捕获异常会 rethrow 给 UI 调用方，故绝不向外抛）；子代理（`origin !== undefined`）调用返回 `NOT_MAIN_SESSION` 错误结果；未绑定工作区的会话返回 `SCOPE_UNAVAILABLE`。命令注册使用 `ctx.get('commands')` + `ctx.on('internal/service', ..., { global: true })` 动态跟随宿主 `commands` 服务热挂载/卸载/重挂，不硬 `inject: ['commands']`（无 `commands` 的 profile 仍可正常激活插件并使用 `dreamoraData` 服务）。运行时源码只 import `node:*`、`@dreamora/core`（构建内联）和类型级 `@deepseek-ai/*`，保持 `deps.onlyImport` 门禁与零运行时 `dependencies`。
-- 错误码映射说明：`exchange.ts` 将 Core `MemoryError` 映射为无路径/堆栈的安全文案；对 `error.code` 额外做了已知 Core 错误码白名单匹配（避免测试或外部宿主传入另一份 `@dreamora/core` 实例时 `instanceof MemoryError` 失败误报为 `INTERNAL_ERROR`），文件系统/SQLite 原生错误码绝不外泄。
-
-
-### 3.2 记忆中心 UI 与宿主管理 HTTP 接口（owner-only，不进模型工具表）
-
-最小「记忆中心」为**单包双端**落地：宿主侧新增 `src/http-api.ts`，客户端侧新增 `src/client/`（`api.ts`、`MemoryCenter.tsx`、`index.ts`）。整个管理面只服务人类在浏览器里的本地操作，**不注册任何模型工具**（`dreamora_*` 工具数恒为 5），**不依赖任何模型或额外服务**。
-
-- **宿主路由注册与生命周期**：`createDreamoraAdminRoutes(deps)` 产出 14 条 `{ path, methods: ['POST'], requestBody: 'buffered', fetch }` 路由（前缀 `ADMIN_HTTP_PATH_PREFIX = '/api/dreamora-admin'`）。`registerAdminHttpLifecycle` 用 `ctx.inject(['connection'], ...)` 软依赖官方 `ctx.connection.fetch.register`：宿主没有 `connection` 服务（如纯 `dsh-base` profile）时插件照常激活、不注册 HTTP；后续热挂载 `connection` 时自动挂上，插件卸载或配置重挂时 Cordis effect 自动把 14 条路由全部从 Connection 路由表注销（再请求返回官方 404）。可用配置项 `enableAdminHttpApi: false` 关闭整个 HTTP 面。
-- **权限与调用者身份防线**：
-  1. **非 owner 一律 403**：由官方 `HostConnectionService` 的共享 `/api` 分发器在调用 handler 之前判定 `peer.principal.kind !== 'owner'` → 直接返回 403 `forbidden`，handler 0 次执行（已在真实 `HostConnectionService` 上实测 10/10 路由）。
-  2. **origin 绝不来自请求体**：路由忽略请求体里的 `origin` 字段，内部一律以 `origin: undefined` 调 `ScopeResolver`/`DreamoraDataAdmin`/`readAuthorizedSource`。
-  3. **会话归属硬门禁**：`resolveHttpCallerSession` 在指定 `sessionId` 或回退候选会话时，只接受宿主实时会话表/代理列表中 `header.origin === undefined` 的**主会话**；传入子代理 `sessionId` 会被拒绝/回退到真实主会话，绝不以子代理身份读写。
-  4. **scope 与来源检查原样复用**：`workspace` 默认仍需调用方会话被工作区认领；`source` 直接走 `readAuthorizedSource`（保留记忆存在性、`sources` 关联、工作区归属、撤权/墓碑/fork 前缀与 TOCTOU 复核）；`correct` 走 manual writer（`store.correct`），`remove` 写墓碑（`store.remove`），正文与标签复用模型工具同款 `bodyValidationError`/`prepareTags` 密钥过滤。
-  5. **绝不接收浏览器传来的服务器文件路径**：JSON/Markdown 导出返回 `{ ok: true, scope, count, content, filename }` 文本，由浏览器 `Blob` + `<a download>` 本地保存；导入由前端 `<input type="file">` 读取 `file.text()` 后把文本传给 `import-preview`，确认调 `import-confirm`（复用 `DreamoraDataAdmin` 单次 10 分钟 token、`IMPORT_SCOPE_CHANGED` 复核与 Core 只增/墓碑优先事务）。全库备份 `/dreamora-backup` 与恢复副本 `/dreamora-restore-copy` **只保留在斜杠命令**，UI 仅提示文案、不开 HTTP 写盘接口。
-- **请求/响应约定**：非 JSON 或非纯对象请求体返回 HTTP **400** `{ ok:false, code:'INVALID_INPUT' }`；其余到达 handler 的请求统一返回 HTTP **200** 包 JSON（业务失败为 `{ ok:false, code, message }`，意外异常收敛为 `INTERNAL_ERROR` 且无路径/堆栈）。`list` 的 `limit` 允许 **1..100（默认 50）**、`query` ≤1000 字符（与 Core `searchInput` 的 `limit ≤ 100` 上限对齐；超限返回 `INVALID_INPUT`）。`memoryView` 返回 `{ memoryId, revision, body, tags, sources: [{ kind, id }] }`（不外泄内部 `eventId` 字段）。
-
-  | 端点（均在 `/api/dreamora-admin/` 下，仅 POST） | 请求体要点 | 成功返回要点 |
-  | --- | --- | --- |
-  | `overview` | `{ sessionId? }` | `{ ok:true, sessionId, workspaceDir, scopes }`（含 `当前工作区`、已绑定时 `项目范围 (<id>)`、恒含 `全局 (跨项目)`） |
-  | `list` | `{ sessionId?, selector?, query?, mode?: 'substring'|'words', limit? }` | `{ ok:true, sessionId, scope, count, memories }` |
-  | `create` | `{ sessionId?, selector?, body, tags? }` | `{ ok:true, memoryId, revision, ... }` |
-  | `correct` | `{ sessionId?, selector?, memoryId, revision, body, tags? }` | `{ ok:true, revision }`（版本不符返回 `REVISION_CONFLICT`） |
-  | `remove` | `{ sessionId?, selector?, memoryId, revision }` | `{ ok:true }`（删除写墓碑） |
-  | `source` | `{ sessionId?, selector?, memoryId, sourceId }` | `readAuthorizedSource` 成功结果 `{ ok:true, text, sessionId, seq }` |
-  | `export-json` / `export-markdown` | `{ sessionId?, selector? }` | `{ ok:true, scope, count, content, filename }`（`.json` / `.md`） |
-  | `import-preview` | `{ sessionId?, selector?, text }` | 预览冲突拆分、`sensitiveRecords` 警告计数与单次 `token` |
-  | `import-confirm` | `{ sessionId?, token }` | `{ ok:true, ... }`（token 单次使用） |
-| `config-get` | `{ sessionId? }` | `{ ok:true, values（不含 openaiApiKey）, defaults, revision, writable, configFilePath, openaiApiKeyConfigured, openaiApiKeyEnvSet, liveKeys, reloadKeys, automation }` |
-| `config-update` | `{ sessionId?, patch, expectedRevision? }` | `{ ok:true, applied:'live'|'reload', message, backupPath? }`（乐观锁冲突 `CONFIG_CONFLICT`） |
-| `model-options` | `{ sessionId?, mode:'host'|'openai', provider?, baseUrl?, apiKey? }` | `{ ok:true, providers?, models, message }`（只拉模型目录，不发模型生成请求；草稿 `apiKey` 仅内存临时用且不落盘、不回显） |
-| `model-test` | `{ sessionId?, mode:'host'|'openai', provider?, model?, baseUrl?, apiKey?, reasoningEffort? }` | **仅用户手动点击触发一次极小补全（`maxTokens:32`）**；返回 `{ ok:true, provider, model, sample, usage, message }`，失败错误脱敏 |
-
-- **记忆中心「插件设置」页（`src/client/SettingsPanel.tsx` + `src/admin-config.ts`）**：记忆中心顶栏分为「记忆管理 / 插件设置」两个标签。设置页覆盖全部 28 个配置项：23 个 `.volatile()` 实时热更新（改参数立即生效、不重挂插件 fiber），5 个结构项（`databasePath`、`enableProjectScope`、`enableAdminHttpApi`、`autoExtract`、`autoRecall`）变化时写入 profile `cordis.patch.yml` 并由 Cordis Loader 自动重挂本插件 fiber（HTTP 路由随 effect 自动注销重挂）。保存通过 `ctx.get('configEditor').edit(entry, change)` 走 YAML AST 原地修改（保留其他插件注释与 `!!js` 表达式，写前 `resolveConfig` 预检、SHA-256 配置哈希乐观锁 `expectedRevision`、写前自动备份到 `%LOCALAPPDATA%\Dreamora\config-backups`）。新增 3 个配置：`openaiApiKey`（`role:'secret'` 直填密钥，优先于环境变量，任何接口不回传明文；清除传 `""` 或 `null`）、`reasoningEffort`（思考深度：预设 `none/minimal/low/medium/high/xhigh/max` 或自填 ≤32 位字母数字 `._-`，空串不发送；宿主源传入 `reasoningEffort`，OpenAI 兼容源写入请求体 `reasoning_effort`）、`openaiExtraHeaders`（多行 `Header: Value` 文本，≤16 条，禁 `Authorization`/`Content-Type`/`Host`/`Content-Length`）。设置页还提供：宿主 provider/model 列表拉取、OpenAI `/models` 目录拉取（支持保存前草稿 Key 临时拉取）、宿主/接口分开的「测试连接（调用 1 次模型）」按钮。
-- **客户端（`src/client/`）**：`export const inject = ['slots']`。在 `ctx.effect` 内经 `ctx.slots.inject('main', ...)` 注册 `{ name: 'main', key: 'dreamora', inject: () => ({}) }` 面板，经 `ctx.slots.inject('sidebar.panellist', ...)` 注册 `{ name: 'sidebar.panellist', id: 'dreamora', order: 15, label: '记忆中心' }` 导航项（内联 SVG 图标 `DreamoraIcon`），effect 清理按先导航后面板顺序调用官方 `dispose` 函数。UI 功能：范围切换按钮（工作区/项目/全局）、中文检索（substring/words）、新建、编辑（带 `revision` 乐观锁，遇 `REVISION_CONFLICT` 提示中文冲突文案并刷新列表）、删除二次确认、来源折叠查看（原话或撤权提示）、导入文件选择 → 预览冲突/敏感警告 → 确认导入、JSON/Markdown 导出 Blob 下载。样式只用 React 内联 `style` 引用 DSH 主题 CSS 变量（带 fallback 色值），不依赖 CSS loader 或外部图标库。网络请求优先走宿主 `globalThis.__DSH_TRANSPORT__?.fetch`（不存在则回退全局 `fetch`），相对 `document.baseURI` 拼 `/api/dreamora-admin/<ep>`。
-
-## 4. 来源查阅与撤权（`readAuthorizedSource`）
-
-来源 locator 格式为 `dsh-session://<encodeURIComponent(sessionId)>/<seq>`。解析器严格拒绝非规范编码（如 `%2F`、`%2E`、多余斜杠、query/fragment）、前导零序号和超出 safe integer 的值，非法格式返回 `INVALID_LOCATOR`。
-
-每次 `dreamora_source` 按顺序执行以下检查，任一步失败立即返回且不携带 `text`：
-
-1. 主会话校验（`NOT_MAIN_SESSION`）与 `sourceId` locator 解析（`INVALID_LOCATOR`）。
-2. 解析当前调用方 scope（`scope` 失败原码返回）；在**该精确 scope** 内 `store.get(scope, memoryId)`：记忆不存在或不在此 scope 返回 `NOT_FOUND`（不会为越权 memoryId 发起 `readEvent`）。
-3. 检查 `memory.sources` 中存在 `kind === 'message'` 且 `id === sourceId` 的关联项：未关联返回 `SOURCE_NOT_LINKED`（同样不发起 `readEvent`）。
-4. 解析 locator 中的 `sessionId` 与 `seq`，取消信号已触发则返回 `ABORTED`；调用 `sessionQuery.readEvent`（宿主抛错、会话已删除或拒绝访问一律归为 `SOURCE_REVOKED`）。返回窗口必须满足：`window.session.origin === undefined`、`seq >= window.inheritedEventCount`、`target` 事件为 `user/message` 且 `source.kind === 'user'`、无 `form`，且来源会话当前仍被 `workspaceRegistry.resolveBySession` 认领并归属于与**调用方相同的工作区 ID**。工作区已删除、会话已迁移到别的工作区、来源属于子会话/fork 前缀/非真人注入，统一返回 `SOURCE_REVOKED`。
-5. **异步后二次复核（防 TOCTOU）**：`await readEvent` 返回后再次检查取消信号、当前调用方工作区归属和来源会话工作区归属、来源窗口 `origin`/`inheritedEventCount`，防止读取等待期间发生的撤权穿透。测试覆盖了在 `readEvent` 内部 `await` 后迁移来源会话归属的竞态（只调用一次 `readEvent` 且正文零泄露）。
-
-行为区分：来源撤权后，`dreamora_source` 返回拒绝（如 `SOURCE_REVOKED`），**已保存的记忆正文本身仍保留**，除非用户或主智能体显式 `dreamora_forget`（本轮契约取舍，避免自动级联清空用户明确写入的记忆；后续产品化可再评估策略）。错误文案不暴露宿主磁盘路径或底层异常细节。
-
-## 5. 规则前缀采集
-
-插件在 `session/event`（`{ global: true }`）上做轻量同步监听：
-
-- 仅处理主会话（`origin === undefined`）且 `seq >= inheritedEventCount` 的非继承 `user/message`，且 `source.kind === 'user'`、无 `form`；拼接 text 块得到文本。
-- 文本去除首尾空白后匹配 `config.capturePrefixes` 中任一前缀；默认 `['记住：', '记一下：']`，最多 32 个前缀、每个 trim 后 1..32 字符（去重保序）。剥掉前缀后正文必须非空且不超过 `maxBodyChars`（默认 `1000`，允许 `1..2000` 整数），并通过第 3 节的敏感词/格式校验。
-- 命中后写入**当前会话所属工作区的 `workspace` scope**（不自动写 `project` 或 `global`；当前会话解析不到工作区则跳过本次采集，不报错给会话循环）。
-- 幂等：`memoryId` 与 `eventId` 由 `sha256` 摘要按固定盐值从 `(sessionId, seq, workspaceScopeId)` 生成确定性 UUID（v5/variant 位）。同一条会话事件重放时 Core 只返回重放确认、不重复建卡；`EVENT_CONFLICT`、墓碑或 `DATABASE_BUSY` 等异常被捕获忽略（best-effort），不中断宿主会话事件派发。
-- 不保存候选拒绝原因或拒绝样本正文，不做历史回扫；`lastUserSeq` 内存表仅记录最近真人消息序号（最多保留 2000 个会话 ID，超出淘汰最旧键），供 `dreamora_save` 挂来源，插件卸载时清空并 `store.close()`。
-
-## 6. 配置项（Schemastery `Config`）
-
-| 字段 | 默认值 | 说明 |
-| --- | --- | --- |
-| `databasePath` | `''` | 空字符串走 `MemoryStore.openDefault()`（系统用户数据目录 `Dreamora/memory.sqlite`）；非空必须是绝对 `.sqlite` 路径（无首尾空白或 NUL），父目录自动 `mkdirSync(recursive: true)`。绑定文件放在同一目录。 |
-| `capturePrefixes` | `['记住：', '记一下：']` | 规则采集前缀数组，≤32 项，每项 trim 后 1..32 字符。 |
-| `maxBodyChars` | `1000` | 规则采集正文最大 UTF-16 码元数，整数 `1..2000`（工具写入始终遵循 Core 的 `2000` 上限）。 |
-| `enableProjectScope` | `true` | 设为 `false` 时所有 `project` scope 请求返回 `PROJECT_SCOPE_DISABLED`，不会读取或修改绑定文件。 |
-| `enableAdminHttpApi` | `true` | 设为 `true` 时在宿主提供 `connection` 服务（含热挂载）时注册 14 条 owner-only `/api/dreamora-admin/*` 路由；设为 `false` 时不挂载管理 HTTP 接口（模型工具、`dreamoraData` 服务与斜杠命令不受影响）。 |
-| `autoExtract` | `'off'` | 后台模型自动抽取来源：`'off'`（默认，绝不发后台模型请求）、`'host'`（复用宿主 `ctx.llm` 兼容模型）、`'openai'`（独立 OpenAI 兼容接口）。 |
-| `autoRecall` | `false` | 设为 `true` 时在 `agent/pre-step` 注入本地召回结果（纯本地检索，0 模型调用）；默认 false 不注入。 |
-| `hostProvider` / `hostModel` | `''` / `''` | host 来源可选显式路由（`hostProvider` 限 `[A-Za-z0-9._-]` ≤64 字符，`hostModel` ≤128；非 volatile 外的实时路由已由 `getRoute` 读取，仅 provider/model 仍要求同时留空或同时非空）；留空时回退到 `agent/pre-step` 观察到的会话当前模型路由。 |
-| `openaiApiKey` | `''` | `.volatile()` 且 `role:'secret'`。OpenAI 兼容接口直填 API Key（优先于 `openaiApiKeyEnv` 环境变量）；留空则读环境变量。非回环远端必须配置其一。接口读取配置只回传 `openaiApiKeyConfigured` 布尔值，绝不回传明文。 |
-| `reasoningEffort` | `''` | `.volatile()`。思考深度，空串不发送；非空须匹配 `/^[A-Za-z0-9._-]{1,32}$/`。 |
-| `openaiExtraHeaders` | `''` | `.volatile()`。附加请求头多行文本（每行 `Header: Value`，≤16 条非空行，禁覆盖 `Authorization`/`Content-Type`/`Host`/`Content-Length`），请求时经 `openaiExtraHeadersRecord` 解析合并。 |
-| `openaiBaseUrl` / `openaiModel` | `''` / `''` | `autoExtract: 'openai'` 时两者必填非空（启动校验即失败关闭）；URL 非回环必须 `https:`、禁止内嵌账密，路径自动规范化到 `/chat/completions`；不存在任何隐式默认供应商 URL。 |
-| `openaiApiKeyEnv` | `'OPENAI_API_KEY'` | 存放 OpenAI 兼容接口 Key 的环境变量名（格式 `^[A-Za-z_][A-Za-z0-9_]*# DSH 宿主适配层（`@dreamora/dsh-plugin`）
-
-[中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
-
-**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **91/91 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
-
-`packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
-
-**打包形态（单包双端：宿主 Node bundle + Web 客户端 bundle）**：`build` 依次执行 `tsc -p tsconfig.json --emitDeclarationOnly && tsdown && tsdown --config tsdown.client.config.mjs`（`tsdown@0.23.13`）。① 宿主侧 `tsdown.config.mjs` 把私有 `@dreamora/core` **内联**进单文件 `dist/index.js`（实测 **119,098 B** ≈ 119.1 KB，`.map` **225,533 B** ≈ 225.5 KB），所有 `@deepseek-ai/*` 与 `node:*` 保持 external，并有 `deps.onlyImport: [/^@deepseek-ai\//]` 构建期硬门禁。② 客户端侧 `tsdown.client.config.mjs`（`tsconfig.client.json` 独立严格类型检查）把 `src/client/index.ts` 打包为 `dist/client.js`（实测 **36,647 B** ≈ 36.6 KB），格式 CJS、由自定义插件包装成官方 `window.__ModuleLoader__.load({ id: "@dreamora/dsh-plugin", factory: ... })` 外壳，仅用 `deps.neverBundle: [/^react($|\/)/]` 把 `react` 与 `react/jsx-runtime` 外置（经宿主模块表 `require` 解析，实测仅这两个外部 require）。`package.json` 导出 `"./client": "./dist/client.js"` 并声明 `dsh.client`（`platform: "web"`，`inject: ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-slots"]`）。运行时 `dependencies` 仍为空，`@dreamora/core` 与 `react` 等均在 `devDependencies`（宿主自带 React）。8 个宿主 `peerDependencies` 全部 `optional: true`。在 `packages/dsh-plugin` 目录执行 `pnpm pack` 产出 **104,643 B**（约 104.6 KB）的 `.tgz`（含 `dist/index.js`、`dist/client.js`、`.d.ts`、`cordis.patch.yml`、`LICENSE`、`package.json`）。安装仍用官方 `dsh plugin --profile <name> add <绝对路径.tgz>`（本机隔离验证走 `runPluginCommand` + 纯 JS pnpm 10，未写真实 profile）。
-
-**验证边界（重要）**：验证分五层：①适配器单元/集成测试 **63 项全过**（11 个文件：10 个宿主/引擎测试文件共 58 项直接 import 打包后的 `dist/index.js`，含宿主组合根迁移失败保留旧库、模型来源/治理器/自动抽取/召回测试与宿主自动化集成测试；`client-ui.test.mjs` 5 项直接测真实 `dist/client.js` 在 Node `vm` 中的加载/槽位注册与 `react-dom/server` SSR 渲染）；②官方 `@deepseek-ai/dsh-app-boot` 在**临时隔离 `DSH_HOME` / `DSH_AGENTS_HOME`** 下启动真实 DSH `0.4.0-rc.1` 组合根，跑 **5 个子进程场景**（`ws` 43 项、`bare` 12 项、`ws-reboot` 10 项、`install` 9 项、`web` 20 项，全部 exit 0，命令 `pnpm run smoke:dsh`）；③第 4 个 `install` 场景对 `pnpm pack` tarball 调官方 `runPluginCommand` 离线 `add` → `boot` → `remove` → `boot`（`0.4.0-rc.2` 下 5 场景亦全过，tarball 155,418 B）；④第 5 个 `web` 场景在组合根里挂载**真实官方** `HostConnectionService` 与 `ClientModuleRegistry` 验证路由与 bundle 字节；⑤**完整 `dsh-web-app` 真实 `webServer` HTTP 端口 + 无头 Edge 真人鼠标点击浏览器端到端**（`pnpm run smoke:web-browser`，`scripts/smoke-dsh-web-browser.mjs`，19 项检查全过：socket 转发与 owner 鉴权、WS `/api/remote.mux` 101、跳过模型引导进入记忆中心、增改查/中文搜索/来源/导入导出 Blob 落盘/版本冲突/二次删除）。隔离冒烟全程屏蔽非回环外网连接且实测 0 次外网尝试、禁用模型标题/辅助模型行、0 模型调用，真实 `~/.dsh` 与 `~/.agents` 元数据 **0 差异**。本机桌面版与全局 npm CLI 当前均为 **`0.4.0-rc.2`**，插件 `engines.dsh >=0.4.0-rc.1 <0.5.0` 覆盖该版本，且完整浏览器 E2E 已在全局 `0.4.0-rc.2` 安装锚点上通过 19 项功能检查（另复核 `0.4.0-rc.1` 全绿）。旧文提到的 `~/.dsh` 宿主戳记 `0.3.0-rc.4` 是误读——它只是 `desktop` profile 里依赖 `@deepseek-ai/dsh-subagent-codex` 的版本号，本机宿主没有 `0.3.0-rc.4`。
+**验证边界（重要）**：验证分五层：①适配器单元/集成测试 **63 项全过**（11 个文件：10 个宿主/引擎测试文件共 58 项直接 import 打包后的 `dist/index.js`，含宿主组合根迁移失败保留旧库、模型来源/治理器/自动抽取/召回测试与宿主自动化集成测试；`client-ui.test.mjs` 5 项直接测真实 `dist/client.js` 在 Node `vm` 中的加载/槽位注册与 `react-dom/server` SSR 渲染）；②官方 `@deepseek-ai/dsh-app-boot` 在**临时隔离 `DSH_HOME` / `DSH_AGENTS_HOME`** 下启动真实 DSH `0.4.0-rc.1` 组合根，跑 **5 个子进程场景**（`ws` 43 项、`bare` 12 项、`ws-reboot` 10 项、`install` 9 项、`web` 20 项，全部 exit 0，命令 `pnpm run smoke:dsh`）；③第 4 个 `install` 场景对 `pnpm pack` tarball 调官方 `runPluginCommand` 离线 `add` → `boot` → `remove` → `boot`（`0.4.0-rc.2` 下 5 场景亦全过，tarball 155,418 B）；④第 5 个 `web` 场景在组合根里挂载**真实官方** `HostConnectionService` 与 `ClientModuleRegistry` 验证路由与 bundle 字节；⑤**完整 `dsh-web-app` 真实 `webServer` HTTP 端口 + 无头 Edge 真人鼠标点击浏览器端到端**（`pnpm run smoke:web-browser`，`scripts/smoke-dsh-web-browser.mjs`，19 项检查全过：socket 转发与 owner 鉴权、WS `/api/remote.mux` 101、跳过模型引导进入记忆中心、增改查/中文搜索/来源/导入导出 Blob 落盘/版本冲突/二次删除）。隔离冒烟全程屏蔽非回环外网连接且实测 0 次外网尝试、禁用模型标题/辅助模型行、0 模型调用，真实 `~/.dsh` 与 `~/.agents` 元数据 **0 差异**。本机桌面版与全局 npm CLI 当前均为 **`0.4.0-rc.2`**，插件 `engines.dsh >=0.4.0-rc.1 <0.5.0` 覆盖该版本，且完整浏览器 E2E 已在全局 `0.4.0-rc.2` 安装锚点上通过 19 项功能检查（另复核 `0.4.0-rc.1` 全绿）。旧文提到的 `~/.dsh` 宿主戳记 `0.3.0-rc.4` 是误读——它只是 `desktop` profile 里依赖 `@deepseek-ai/dsh-subagent-codex` 的版本号，本机宿主没有 `0.3.0-rc.4`。 **补充（0.1.0 发布准备复测）：** 最新适配器单测为 **98 项（16 文件）全过**（新增 `package-manifest.test.mjs` 7 项发布清单/截图/README/lockfile 防护契约测试）；Desktop 内置 Node `v24.22.3` 跑 Core+适配器共 **133 项：132 通过、0 失败、1 POSIX 跳过**；DSH `0.4.0-rc.2` 5 场景隔离冒烟（含官方 `runPluginCommand` 离线安装 337,114 B 的 `0.1.0` tar 包 → 启动 → 卸载 → 启动）全过，`realHomeDiffs=0`、`networkAttempts=0`。
 
 ## 1. 复用的官方/成熟机制
 
@@ -298,11 +152,13 @@
 
 ## 7. 已验证与未验证清单
 
-### 已通过（Windows，Node v26.15.1）
+### 已通过（Windows，Node v26.15.1；另在 Desktop 内置 Node v24.22.3 复跑）
+
+- Desktop 内置 Node `v24.22.3` 复跑 Core+适配器：共 133 项，**132 通过、0 失败、1 POSIX 权限跳过**（证明插件运行时 `engines.node: "^24.22.3 || >=26.13.1"` 可用）。
 
 - 根目录 `pnpm run typecheck` 通过（共 5 步 `tsc`：Core 源码声明、Core 测试 `checkJs`、适配器宿主源码声明、适配器测试 `checkJs`、客户端 `tsconfig.client.json` 严格检查 `src/client/**/*.ts(x)`，含 `checkJs` 零错误；第三方 `.d.ts` 内部检查通过 `skipLibCheck: true` 跳过）。
 - Core 原有 35 项测试：**34 通过、0 失败、1 跳过**（POSIX 文件权限用例在 Windows 预期跳过）。
-- **最新适配器测试总数（2026-12-30，以此为准）：15 个测试文件共 89 项，89 通过、0 失败、0 跳过**（在早期套件基础上新增 `admin-config.test.mjs`、`settings-ui.test.mjs`、`save-capture-regression.test.mjs`、`ui-v5-monitor.test.mjs` 及扩充后的 `http-api.test.mjs` 14 路由与 `memorySummary` 测试；宿主/测试/客户端三套 `tsc` 全 0 错误；真实 Desktop profile CDP 验收通过且 0 付费模型调用）。下方逐文件条目为早期 alpha.1/alpha.2 历史测试明细，保留作追溯参考：
+- **最新适配器测试总数（2026-12-30，以此为准）：16 个测试文件共 98 项，98 通过、0 失败、0 跳过**（在早期套件基础上新增 `admin-config.test.mjs`、`settings-ui.test.mjs`、`save-capture-regression.test.mjs`、`ui-v5-monitor.test.mjs` 及扩充后的 `http-api.test.mjs` 14 路由与 `memorySummary` 测试；宿主/测试/客户端三套 `tsc` 全 0 错误；真实 Desktop profile CDP 验收通过且 0 付费模型调用）。下方逐文件条目为早期 alpha.1/alpha.2 历史测试明细，保留作追溯参考：
 - 历史基线（alpha.2 收口时 11 个测试文件共 63 项，已被上方 89 项全过取代）：
   - `security-locator.test.mjs`（5 项）：秘密过滤（含全角/半角分隔符与误报规避）、Core 长度/标签边界、locator 严格解析、真人消息过滤、确定性 UUID 与配置校验。
   - `scope-bindings.test.mjs`（2 项）：workspace 只认 `resolveBySession` 归属、删除重建不复用、global 显式且要求主会话归属；project UUID 绑定、越界拒绝、跨工作区隔离、Core store 层隔离、损坏绑定文件只隔离 project。

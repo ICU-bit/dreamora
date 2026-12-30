@@ -1,2 +1,4 @@
 packages:
   - packages/*
+managePackageManagerVersions: false
+packageManagerStrict: false

@@ -114,3 +114,6 @@ Desktop.ini
 !**/.env.example
 
 # .env.example and docs remain explicitly reviewable; never force-add private material.
+
+# Local release packaging output
+/artifacts/

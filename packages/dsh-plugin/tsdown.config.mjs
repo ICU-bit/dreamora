@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsdown'
 
 /**
- * Bundle the private workspace dependency @dreamora/core into a single self-contained
+ * Bundle the workspace dependency @dreamora/core into a single self-contained
  * dist/index.js so packed tarballs / external DSH profiles never resolve `workspace:*`.
  * All @deepseek-ai/* packages stay external so they are provided by the DSH host
  * (PluginPackages / peerDependencies) and share single module instances with the host.
@@ -12,7 +12,7 @@ export default defineConfig({
   entry: { index: 'src/index.ts' },
   format: ['esm'],
   platform: 'node',
-  target: 'node26',
+  target: 'node24',
   outDir: 'dist',
   fixedExtension: false,
   clean: false,

@@ -2,7 +2,7 @@
   "name": "dreamora",
   "version": "0.0.0-development",
   "private": true,
-  "description": "Dreamora local memory core and DSH plugin workspace (in development, unreleased).",
+  "description": "Dreamora local memory core and DSH plugin workspace.",
   "license": "Apache-2.0",
   "type": "commonjs",
   "packageManager": "pnpm@12.30.1",
@@ -15,12 +15,13 @@
   },
   "scripts": {
     "typecheck": "tsc -p packages/core/tsconfig.json --emitDeclarationOnly && tsc --noEmit -p tsconfig.tests.json && tsc -p packages/dsh-plugin/tsconfig.json --emitDeclarationOnly && tsc --noEmit -p packages/dsh-plugin/tsconfig.tests.json && tsc --noEmit -p packages/dsh-plugin/tsconfig.client.json",
-    "build": "pnpm -r run build",
-    "test": "pnpm run build && node --test \"test/*.test.mjs\" && node --test \"packages/dsh-plugin/test/*.test.mjs\"",
-    "smoke:dsh": "pnpm run build && node scripts/smoke-dsh-profile.mjs",
-    "smoke:web-browser": "pnpm run build && node scripts/smoke-dsh-web-browser.mjs",
-    "smoke:alpha2": "pnpm run build && node scripts/smoke-dsh-auto-alpha2.mjs",
-    "smoke:alpha2:real": "pnpm run build && node scripts/smoke-dsh-alpha2-real-model.mjs",
-    "bench:search": "pnpm run build && node --test test/search.bench.mjs"
+    "build": "node scripts/build-workspace.mjs",
+    "test": "node scripts/build-workspace.mjs && node --test \"test/*.test.mjs\" && node --test \"packages/dsh-plugin/test/*.test.mjs\"",
+    "smoke:dsh": "node scripts/build-workspace.mjs && node scripts/smoke-dsh-profile.mjs",
+    "smoke:web-browser": "node scripts/build-workspace.mjs && node scripts/smoke-dsh-web-browser.mjs",
+    "smoke:alpha2": "node scripts/build-workspace.mjs && node scripts/smoke-dsh-auto-alpha2.mjs",
+    "smoke:alpha2:real": "node scripts/build-workspace.mjs && node scripts/smoke-dsh-alpha2-real-model.mjs",
+    "bench:search": "node scripts/build-workspace.mjs && node --test test/search.bench.mjs",
+    "pack:plugin": "node scripts/pack-dsh-plugin.mjs"
   }
 }

@@ -5,10 +5,10 @@
 **Local-first long-term memory for AI agents — built natively for DeepSeek Harness (DSH).**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: alpha.2 in development](https://img.shields.io/badge/status-v0.1.0--alpha.2%20(unreleased)-orange.svg)](ROADMAP.md)
+[![Status: 0.1.0 release prep](https://img.shields.io/badge/status-v0.1.0%20(release%20prep)-blue.svg)](ROADMAP.md)
 [![DSH compatibility](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(tested%20on%200.4.0--rc.2)-4C8BF5.svg)](docs/en/dsh-adapter.md)
-[![Node](https://img.shields.io/badge/Node-%3E%3D26-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![Tests](https://img.shields.io/badge/adapter%20tests-89%2F89%20passing-brightgreen.svg)](docs/en/dsh-adapter.md#7-verified-vs-unverified)
+[![Node runtime](https://img.shields.io/badge/Node%20runtime-%3E%3D24.22.3-339933.svg?logo=node.js&logoColor=white)](packages/dsh-plugin/package.json)
+[![Tests](https://img.shields.io/badge/adapter%20tests-98%2F98%20passing-brightgreen.svg)](docs/en/dsh-adapter.md#7-verified-vs-unverified)
 
 [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Adapter Contract & Config](docs/en/dsh-adapter.md) · [设计文档（中文）](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
@@ -16,7 +16,7 @@
 
 Dreamora gives an agent persistent memory across sessions while keeping **projects isolated**, **corrections authoritative**, and **control over model egress in your hands**. It consists of a standalone Node.js SQLite memory core (`@dreamora/core`, schema v4) and a native DSH plugin (`@dreamora/dsh-plugin`) with model tools, a web **Memory Center (记忆中心)** panel, slash commands, and opt-in background model automation. The plugin bundles Core inline via `tsdown` (**zero runtime `dependencies`**, no separately running server or MCP process needed).
 
-> **Current state (2026-12-30):** **alpha.1 and alpha.2 are implemented on `main` and verified** — offline fake-model tests, full `dsh-web-app` browser E2E, **real paid-model acceptance with `deepseek-flash`**, and **installation into a real DSH Desktop `0.4.0-rc.2` profile** (alongside 28 pre-existing active bundles, coexisting cleanly). The Memory Center now ships a **three-tab glassmorphic UI** (运行状态 / 记忆管理 / 插件设置) with a live runtime dashboard, opt-in fine-grained monitoring, and instant or manual settings persistence. **No tagged release, npm package, or marketplace listing exists yet.** Both background model features remain **off by default** in plugin config.
+> **Current state (2026-12-30):** **alpha.1 and alpha.2 are implemented on `main` and verified** — offline fake-model tests, full `dsh-web-app` browser E2E, **real paid-model acceptance with `deepseek-flash`**, and **installation into a real DSH Desktop `0.4.0-rc.2` profile** (alongside 28 pre-existing active bundles, coexisting cleanly). The Memory Center now ships a **three-tab glassmorphic UI** (运行状态 / 记忆管理 / 插件设置) with a live runtime dashboard, opt-in fine-grained monitoring, and instant or manual settings persistence. **A public-preview `0.1.0` package prepared to dshmarket / `awesome-dsh-plugin` rules is ready locally** (fixed-name `dreamora-dsh-plugin.tgz` via `pnpm run pack:plugin`, plus a tag-triggered GitHub Actions Release workflow). **No tagged GitHub Release, npm package, or marketplace listing is published yet**; Both background model features remain **off by default** in plugin config.
 
 ![Dreamora Memory Center — live runtime dashboard in real DSH Desktop](docs/assets/memory-center.png)
 
@@ -40,8 +40,8 @@ Dreamora gives an agent persistent memory across sessions while keeping **projec
 | **v0.1.0-alpha.1** | Local library, 3 exact scopes, migration safety, rule-prefix capture, 5 main-agent tools, provenance/revocation, data exchange, Memory Center UI | **Implemented & verified** (unit/integration tests, 5-scenario isolated DSH smoke, official `dsh plugin` pack/install/remove lifecycle, 19/19 browser E2E checks) |
 | **v0.1.0-alpha.2** | Host / OpenAI-compatible model sources, natural-language background extraction, auto-recall injection, rate/budget/privacy guardrails | **Implemented & verified** with offline fake models **and** real paid `deepseek-flash` acceptance (`17 天` cross-session recall with 0 tool calls). Default `off`. |
 | **v0.1.0-beta.1** | Real-install profile acceptance, refined UI for understanding recall and correcting mistakes | **In progress (partially verified)** — installed and verified via CDP in a real DSH Desktop profile; v5 three-tab glass UI (dashboard, memories, full settings) implemented. Remaining: full clean install/restart/uninstall retention regression and broader user conversation acceptance |
-| **v0.1.0** | Public stable Windows release | **Planned** — gated on beta.1 acceptance and full clean install/restart/uninstall regression |
-| **Marketplace / distribution** | GitHub Release `.tgz` or npm package + `awesome-dsh-plugin` directory entry (for `dshmarket` and DSH Discover) | **Not done yet** — prebuilt `.tgz` install from a packed tarball is verified |
+| **v0.1.0 (first public preview release)** | First externally installable prebuilt package with the current v5 UI and local memory feature set | **Local release prep complete** — 0.1.0 package, Node 24.22.3/26 dual-runtime tests and isolated install/remove regression pass; tag and Release publish pending |
+| **Marketplace / distribution** | GitHub Release `.tgz` + `awesome-dsh-plugin` directory entry (for `dshmarket` and other plugin markets) | **Listing material ready, PR not submitted** — package READMEs, screenshots and directory YAML pass official validation; Release and PR await authorization |
 
 See [ROADMAP.md](ROADMAP.md) for planned gates beyond `v0.1.0` (inference verification, semantic retrieval, cross-device sync, etc. — none of those later milestones are implemented today).
 
@@ -71,34 +71,34 @@ See [ROADMAP.md](ROADMAP.md) for planned gates beyond `v0.1.0` (inference verifi
 - **Budget, limits, and safe degradation:** strict single concurrency, 60-second sliding window (`rateLimitPerMinute` default 6, fail-fast with `retryAfterMs`), optional `budgetUsd` (80% warning flag, 100% pause), and **unknown token usage / unknown prices report `estimatedCostUsd: null` — never `$0`** — pausing paid background work when a budget is set. Auth failure pauses retries (`authFailurePaused`); local search/edit/UI continue working even when the model fails.
 - **Never writes back after deletion, correction, or revocation:** delete/correct (`dreamora_forget`, `dreamora_correct`, and HTTP equivalents) notifies the extractor to bump scope epochs and block superseded body hashes; source-window revalidation runs after the model `await` before any SQLite write. `localOnlyWorkspaceIds` blocks a workspace's text from reaching **any** model source at enqueue time. Disposal aborts in-flight streams and timers before closing SQLite.
 
-## Build, pack, and install (development preview)
+## Build, pack, and install
 
-**Prerequisites:** Node.js **>= 26** (Core needs `node:sqlite` with FTS5 trigram), plus a DSH host matching `engines.dsh` **`>=0.4.0-rc.1 <0.5.0`** (verified on desktop app and global CLI `0.4.0-rc.2`).
+**Plugin runtime requirements:** DSH matching `engines.dsh` **`>=0.4.0-rc.1 <0.5.0`** (verified on Desktop and CLI `0.4.0-rc.2`), and Node.js **`^24.22.3 || >=26.13.1`** at runtime (same as DSH 0.4; Core's `node:sqlite` FTS5 trigram and `Intl.Segmenter` verified on both Desktop bundled Node `v24.22.3` and Node `26`).
 
-> **Why not `github:ICU-bit/dreamora` directly?** Compiled `dist/` is intentionally not committed, `package.json` `main` points to `dist/index.js`, and marketplace installs disable build scripts by default. Until a tagged Release publishes a prebuilt `.tgz` (or npm publishing is enabled), **pack locally first and install the `.tgz`**.
+**Repo development & packing environment:** building Core/plugin from source uses Node.js **>= 26** (tested on v26.15.1). On Windows, if native pnpm 12 `pnpm install` hits directory symlink `os error 2`, use pure-JS pnpm 10. Build/pack scripts call `node <pnpm.cjs>` directly via `scripts/build-workspace.mjs` and never spawn a nested global `pnpm` shim.
 
-```bash
-# 1. Clone and install dependencies (pure-JS pnpm recommended if native pnpm hits symlink errors on Windows)
-git clone https://github.com/ICU-bit/dreamora.git
-cd dreamora
-pnpm install
-
-# 2. Build (produces self-contained host dist/index.js + client dist/client.js, Core inlined)
-pnpm run build
-
-# 3. Pack the self-contained tarball inside packages/dsh-plugin (NOT repo root)
-cd packages/dsh-plugin
-pnpm pack
-# Produces: dreamora-dsh-plugin-0.0.0-development.tgz (~330 KB)
-```
-
-Install into a DSH profile using the **official plugin command** (verified offline in isolated profiles):
+> **Why not `github:ICU-bit/dreamora` directly?** Compiled `dist/` is intentionally not committed and marketplace installs disable build scripts by default. Install a **prebuilt GitHub Release `.tgz`** (or one produced locally with `pnpm run pack:plugin`), not a repository source URL.
 
 ```bash
-dsh plugin --profile <profile-name> add /absolute/path/to/dreamora-dsh-plugin-0.0.0-development.tgz
+# From repo root: builds Core + plugin, packs and copies the fixed-name asset; pnpm-lock.yaml stays untouched
+pnpm run pack:plugin
+# Produces:
+#   artifacts/dreamora-dsh-plugin-0.1.0.tgz
+#   artifacts/dreamora-dsh-plugin.tgz (337,114 bytes — fixed filename required for dshmarket updates)
 ```
 
-- Official `runPluginCommand` runs `pnpm add`, automatically activates `@dreamora/dsh-plugin` in `dsh.profile.bundles`, and checks `engines.dsh`.
+Install (pick one after Release publication or local packing):
+
+```bash
+# Option A: from the locally packed tarball via official plugin command
+dsh plugin --profile <profile-name> add /absolute/path/to/repo/artifacts/dreamora-dsh-plugin.tgz
+
+# Option B: after the v0.1.0 GitHub Release is published, from the Release URL
+dsh plugin --profile <profile-name> add https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz
+```
+
+- Once listed on `dshmarket`, search **Dreamora** in the market and click Install; before listing, paste the Release `.tgz` URL into the market's Add plugin dialog. On Desktop, prefer the app's built-in Add plugin flow so it targets the active `desktop` profile.
+- Official `runPluginCommand` runs `pnpm add`, activates `@dreamora/dsh-plugin` in `dsh.profile.bundles`, and checks `engines.dsh`.
 - Open DSH Web or **DSH Desktop** and click **记忆中心** in the sidebar — lands on the **运行状态** dashboard by default (works with zero API keys and zero background model calls).
 - Removing the plugin (`dsh plugin --profile <profile-name> remove @dreamora/dsh-plugin`) unregisters its tools, routes, and commands but **leaves the SQLite memory database on disk**.
 
@@ -146,7 +146,9 @@ All commands below run against **isolated temporary directories** and assert zer
 | Layer | Command | Result on DSH `0.4.0-rc.2` |
 | --- | --- | --- |
 | Type check & build | `pnpm run typecheck` / `pnpm run build` | 5 `tsc` steps pass (strict + `checkJs` + client); bundled host `dist/index.js` ~219 KB, client `dist/client.js` ~285 KB |
-| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **91/91 pass** (15 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
+| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **98/98 pass** (16 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
+| Desktop bundled Node v24.22.3 re-run | Desktop bundled `node.exe --test` over Core + adapter | 133 tests total: **132 pass, 0 fail, 1 POSIX skip** (adapter 98/98 pass) |
+| Fixed-name release tarball packing | `pnpm run pack:plugin` | Produces `artifacts/dreamora-dsh-plugin.tgz` (337,114 B) with bilingual READMEs/LICENSE/`cordis.patch.yml`, no screenshots, zero `pnpm-lock.yaml` diff |
 | Real DSH composition root smoke | `pnpm run smoke:dsh` | **5/5 scenarios** (`ws` 43 checks, `bare` 12, `ws-reboot` 10, `install` 9, `web` 20); official `runPluginCommand` offline install/remove; 0 egress |
 | Full browser E2E (real mouse clicks) | `pnpm run smoke:web-browser` | Full `dsh-web-app` + headless Edge **19/19 checks**, onboarding skip, CRUD/search/source/import/export/conflict/delete, WS 101, `realHomeDiffs=0` |
 | Alpha.2 offline real-loop smoke | `pnpm run smoke:alpha2` | Real `dsh-agent-loop` + fake `LlmAdapter`: recall present in model `options.messages`, background extract persisted with locator, 0 external TCP |

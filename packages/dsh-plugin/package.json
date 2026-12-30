@@ -1,8 +1,7 @@
 {
   "name": "@dreamora/dsh-plugin",
-  "version": "0.0.0-development",
-  "private": true,
-  "description": "DSH host adapter for Dreamora Core (development preview; bundles @dreamora/core into dist/index.js).",
+  "version": "0.1.0",
+  "description": "Local-first long-term memory plugin for DeepSeek Harness (DSH): three exact scopes, provenance readback and revocation, and a built-in Memory Center UI.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,7 +20,7 @@
     "cordis.patch.yml"
   ],
   "engines": {
-    "node": ">=26",
+    "node": "^24.22.3 || >=26.13.1",
     "dsh": ">=0.4.0-rc.1 <0.5.0"
   },
   "dsh": {
@@ -44,12 +43,12 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-session-query": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-agent": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-session": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-session-query": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-tools": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-workspace": ">=0.4.0-rc.1 <0.5.0",
     "@deepseek-ai/schemastery": "~3.21.0"
   },
   "peerDependenciesMeta": {
@@ -117,5 +116,22 @@
     "react-dom": "^19.3.1",
     "tsdown": "0.23.13",
     "typescript": "7.1.2"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "memory",
+    "long-term-memory",
+    "sqlite"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ICU-bit/dreamora.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "homepage": "https://github.com/ICU-bit/dreamora/tree/main/packages/dsh-plugin",
+  "bugs": {
+    "url": "https://github.com/ICU-bit/dreamora/issues"
   }
 }

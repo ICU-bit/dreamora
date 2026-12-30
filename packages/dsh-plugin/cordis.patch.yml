@@ -1,4 +1,4 @@
-# Bundle patch for local checkout installation only. Not applied automatically.
+# Dreamora bundle patch: inserts this plugin into the DSH profile composition when activated as a bundle.
 - insert:
     - id: dreamora
       name: '@dreamora/dsh-plugin'

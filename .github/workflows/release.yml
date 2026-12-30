@@ -1,0 +1,77 @@
+name: Release DSH plugin
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release (format vX.Y.Z, e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-tarball:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Validate tag format and package version match
+        id: meta
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs'
+          const tag = process.env.RELEASE_TAG
+          const pkg = JSON.parse(readFileSync('packages/dsh-plugin/package.json', 'utf8'))
+          if (!/^v\d+\.\d+\.\d+$/u.test(tag)) {
+            throw new Error(`Tag must be plain vX.Y.Z without prerelease suffix (got ${tag}); dshmarket updates reject prerelease tags.`)
+          }
+          if (`v${pkg.version}` !== tag) {
+            throw new Error(`Tag ${tag} does not match packages/dsh-plugin/package.json version ${pkg.version}.`)
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`)
+          NODE
+
+      - name: Install pure-JS pnpm 10 and frozen dependencies
+        run: |
+          npm install -g pnpm@10.34.10
+          pnpm install --frozen-lockfile --config.manage-package-manager-versions=false --config.package-manager-strict=false
+
+      - name: Typecheck and pack fixed-name tarball
+        run: |
+          pnpm run typecheck
+          node scripts/pack-dsh-plugin.mjs
+
+      - name: Verify release manifest contract
+        run: node --test packages/dsh-plugin/test/package-manifest.test.mjs
+
+      - name: Publish dreamora-dsh-plugin.tgz to non-prerelease Release (marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/dreamora-dsh-plugin.tgz --clobber
+            gh release edit "$TAG" --prerelease=false --latest
+          else
+            gh release create "$TAG" artifacts/dreamora-dsh-plugin.tgz \
+              --verify-tag \
+              --title "Dreamora $TAG" \
+              --generate-notes \
+              --latest
+          fi

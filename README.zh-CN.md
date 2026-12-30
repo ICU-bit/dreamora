@@ -5,10 +5,10 @@
 **面向 AI 智能体的本地优先长期记忆 —— 为 DeepSeek Harness（DSH）打造的原生插件。**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: alpha.2 开发中](https://img.shields.io/badge/status-v0.1.0--alpha.2%20(未发布)-orange.svg)](ROADMAP.md)
+[![Status: 0.1.0 上架准备](https://img.shields.io/badge/status-v0.1.0%20(release%20prep)-blue.svg)](ROADMAP.md)
 [![DSH 兼容](https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1%20%3C0.5.0%20(实测%200.4.0--rc.2)-4C8BF5.svg)](docs/zh-CN/dsh-adapter.md)
-[![Node](https://img.shields.io/badge/Node-%3E%3D26-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![测试](https://img.shields.io/badge/适配器测试-89%2F89%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
+[![Node 运行时](https://img.shields.io/badge/Node%20runtime-%3E%3D24.22.3-339933.svg?logo=node.js&logoColor=white)](packages/dsh-plugin/package.json)
+[![测试](https://img.shields.io/badge/适配器测试-98%2F98%20全过-brightgreen.svg)](docs/zh-CN/dsh-adapter.md#7-已验证与未验证清单)
 
 [English](README.md) · [路线图](ROADMAP.md) · [适配层契约与配置](docs/zh-CN/dsh-adapter.md) · [完整中文设计稿](docs/zh-CN/development.md) · [Changelog](CHANGELOG.md)
 
@@ -16,7 +16,7 @@
 
 Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目边界**、让**手动更正优先**、把**哪些内容能发给模型**交给你控制。仓库包含独立的 Node.js SQLite 记忆核心（`@dreamora/core`，schema v4）和原生 DSH 插件（`@dreamora/dsh-plugin`）：模型工具、Web「**记忆中心**」面板、人类专用斜杠命令，以及可选开启的后台模型自动化。插件用 `tsdown` 把 Core 内联打包（**运行时 `dependencies` 为空**，不需要另装常驻服务或额外跑 MCP 进程）。
 
-> **当前状态（2026-12-30）：** **alpha.1 和 alpha.2 已在 `main` 分支实现并完成多层验收**——离线假模型测试、完整 `dsh-web-app` 浏览器端到端、`deepseek-flash` **真实付费模型验收**，以及**装进用户真实 DSH Desktop `0.4.0-rc.2` profile 共存实测**（与 28 个原有激活插件 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为**毛玻璃三标签界面**（`运行状态` / `记忆管理` / `插件设置`），内置实时运行仪表盘、可勾选的精细化监控与即改即生效设置页。**目前还没有打 Tag 的 Release、npm 包或插件市场收录**；两个后台自动化功能在插件配置中**默认全部关闭**。
+> **当前状态（2026-12-30）：** **alpha.1 和 alpha.2 已在 `main` 分支实现并完成多层验收**——离线假模型测试、完整 `dsh-web-app` 浏览器端到端、`deepseek-flash` **真实付费模型验收**，以及**装进用户真实 DSH Desktop `0.4.0-rc.2` profile 共存实测**（与 28 个原有激活插件 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为**毛玻璃三标签界面**（`运行状态` / `记忆管理` / `插件设置`），内置实时运行仪表盘、可勾选的精细化监控与即改即生效设置页。**0.1.0 公开预览包已按 dshmarket / `awesome-dsh-plugin` 规则备好**（`pnpm run pack:plugin` 产出固定名 `dreamora-dsh-plugin.tgz`，推 `v0.1.0` 标签自动打包发 Release 的 GitHub Actions 工作流已就绪）；**目前尚未正式对外发 Release 或被插件市场收录**；两个后台自动化功能在插件配置中**默认全部关闭**。
 
 ![真实 DSH Desktop 中的 Dreamora 记忆中心运行状态仪表盘](docs/assets/memory-center.png)
 
@@ -40,8 +40,8 @@ Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目
 | **v0.1.0-alpha.1** | 本地记忆库、三种精确 scope、迁移保护、规则采集、5 个主智能体工具、来源撤权、导入导出与备份、记忆中心 UI | **已实现并验收**（合成测试、5 场景真实隔离冒烟、官方 `dsh plugin` 打包安装/卸载生命周期、19/19 浏览器真人点击 E2E） |
 | **v0.1.0-alpha.2** | 宿主 / 独立 OpenAI 兼容两种模型来源、自然语言后台自动抽取、自动召回注入、限额/预算/隐私护栏 | **已实现并验收**：离线假模型测试 + **`deepseek-flash` 真实付费模型验收**（新会话自动召回答对「17 天」且 0 工具调用）。**默认关闭** |
 | **v0.1.0-beta.1** | 真实安装环境验收、完整面向用户的召回理解与纠错体验 | **进行中（部分已验证）** —— 已装进真实 DSH Desktop profile 并通过 CDP 验收，v5 三标签玻璃界面（仪表盘、记忆管理、全量设置）已落地；剩余：完整安装/重启/卸载数据保留回归与更广的用户真实对话验收 |
-| **v0.1.0** | Windows 公开稳定版 | **计划中** —— 需通过 beta.1 验收及完整安装/重启/卸载数据保留回归 |
-| **插件市场 / 分发** | GitHub Release `.tgz` 或 npm 包 + `awesome-dsh-plugin` 目录条目（供 `dshmarket` 和官方 Discover 收录） | **尚未上架** —— 本地打包 `.tgz` 经官方安装器离线安装已验证可用 |
+| **v0.1.0（首个公测发布版）** | 首个对外可安装的预构建版本，包含当前全部 v5 界面与本地记忆能力 | **本地发布准备完成** —— 0.1.0 包、Node 24.22.3/26 双运行时测试与隔离装卸回归通过；待推送 tag 发 Release |
+| **插件市场 / 分发** | GitHub Release `.tgz` + `awesome-dsh-plugin` 目录条目（供 `dshmarket` 等插件市场收录） | **上架材料就绪，待提 PR** —— 子目录 README、截图与目录 YAML 已备好并通过官方条目校验；尚未发布 Release / 提交目录 PR |
 
 更远的规划门槛（推断验证与晋升、语义向量检索、跨设备同步等）见 [ROADMAP.md](ROADMAP.md)——**这些后续阶段目前都还没实现**，不要把设计目标当成现成功能。
 
@@ -71,33 +71,33 @@ Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目
 - **限额、预算与故障降级**：严格单并发、60 秒滑窗限流（`rateLimitPerMinute` 默认 6，超限立即拒绝并带 `retryAfterMs`）、可选 `budgetUsd`（80% 标记提醒、100% 暂停）；**用量或单价未知时估算费用返回 `null` 绝不报 `$0`**，并在预算开启时自动暂停计费任务（`cost-unknown`）。鉴权失败立即停试（`authFailurePaused`）；模型故障、超预算或撤权时**本地搜索、编辑、来源查阅和 UI 照常可用**。
 - **删除/更正/撤权后绝不迟到写回**：`dreamora_forget`、`dreamora_correct` 及对应 HTTP 操作都会通知抽取器递增 scope epoch 并拉黑被删/被替换的旧正文哈希；模型 `await` 结束后还会复核来源窗口仍可读才写库。`localOnlyWorkspaceIds` 中的工作区在入队前拦截，内容绝不发往任何模型。插件卸载时先中止在飞模型流和定时器，再关 SQLite。
 
-## 本地构建、打包与安装（开发预览版）
+## 本地构建、打包与安装
 
-**环境要求**：Node.js **>= 26**（Core 需要内置 `node:sqlite` 的 FTS5 trigram），宿主 DSH 版本满足 `engines.dsh` **`>=0.4.0-rc.1 <0.5.0`**（已在桌面版与全局 CLI `0.4.0-rc.2` 实测）。
+**插件运行环境**：DSH 满足 `engines.dsh` **`>=0.4.0-rc.1 <0.5.0`**（桌面版与全局 CLI `0.4.0-rc.2` 实测）；插件运行时 Node.js 为 **`^24.22.3 || >=26.13.1`**（与 DSH 0.4 一致；Core 的 `node:sqlite` FTS5 trigram 和 `Intl.Segmenter` 已在 Desktop 自带 Node `v24.22.3` 与 Node `26` 实测通过）。
 
-> **为什么不能直接复制 GitHub 仓库地址安装？** 构建产物 `dist/` 刻意不入库，`package.json` 的 `main` 指向 `dist/index.js`，而插件市场默认禁止安装时跑构建脚本。在发布带预构建 `.tgz` 的 Release（或发 npm）之前，请**先本地打包 `.tgz` 再装**。
+**仓库开发与打包环境**：从源码构建 Core/插件用 Node.js **>= 26**（已在 Node v26.15.1 验证）。Windows 下 `pnpm install` 若遇原生 pnpm 12 符号链接 `os error 2`，用纯 JS pnpm 10；构建/打包脚本已统一通过 `scripts/build-workspace.mjs` 直接调 `node <pnpm.cjs>`，不再调内层全局 `pnpm` shim。
 
-```bash
-# 1. 克隆仓库并安装依赖（如本机原生 pnpm 建符号链接报 os error 2，建议用纯 JS pnpm 10）
-git clone https://github.com/ICU-bit/dreamora.git
-cd dreamora
-pnpm install
-
-# 2. 构建（产出内联 Core 的宿主 dist/index.js 与客户端 dist/client.js）
-pnpm run build
-
-# 3. 必须在 packages/dsh-plugin 目录里打包（不要在仓库根目录 pack）
-cd packages/dsh-plugin
-pnpm pack
-# 产出：dreamora-dsh-plugin-0.0.0-development.tgz（约 330 KB）
-```
-
-用**官方插件命令**装进指定 profile（已在隔离临时 profile 离线验证 `add`/`remove` 全链路）：
+> **为什么不能直接复制 GitHub 仓库地址当源码装？** 构建产物 `dist/` 不入库，而插件市场默认不跑构建脚本。请安装 **GitHub Release 预构建 `.tgz`**（或本地 `pnpm run pack:plugin` 打出的包），不要用仓库 `github:` 源码地址直接安装。
 
 ```bash
-dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-development.tgz
+# 在仓库根目录执行：构建 Core + 插件，打包并自动复制固定名产物，全程不改 pnpm-lock.yaml
+pnpm run pack:plugin
+# 产出：
+#   artifacts/dreamora-dsh-plugin-0.1.0.tgz
+#   artifacts/dreamora-dsh-plugin.tgz （337,114 字节，上架 dshmarket 必须用的固定文件名）
 ```
 
+安装方式（Release 发布或本地产出后任选其一）：
+
+```bash
+# 方式 A：本地打包产物，用官方插件命令装进指定 profile
+dsh plugin --profile <profile名> add <仓库绝对路径>/artifacts/dreamora-dsh-plugin.tgz
+
+# 方式 B：v0.1.0 GitHub Release 发布后，直接装 Release URL
+dsh plugin --profile <profile名> add https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz
+```
+
+- 装上 `dshmarket` 收录的条目后，也可在插件市场直接搜 **Dreamora** 一键安装；未收录前，可在市场「添加插件」里粘贴上面的 Release `.tgz` 直链。Desktop 用户建议用应用内插件安装入口，确保装进当前使用的 `desktop` profile。
 - 官方 `runPluginCommand` 会执行 `pnpm add`，自动把 `@dreamora/dsh-plugin` 写进 `dsh.profile.bundles` 激活，并校验 `engines.dsh`。
 - 打开 DSH Web 或 **DSH Desktop** 左侧栏点「**记忆中心**」，默认进入「运行状态」仪表盘（不配 API Key、不开后台模型也能正常使用全部本地功能）。
 - 卸载 `dsh plugin --profile <profile名> remove @dreamora/dsh-plugin` 会注销工具、路由和命令，但**保留磁盘上的记忆数据库不删**。
@@ -147,7 +147,9 @@ dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-de
 | 验证层 | 命令 | DSH `0.4.0-rc.2` 实测结果 |
 | --- | --- | --- |
 | 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；打包后宿主 `dist/index.js` 约 219 KB、客户端 `dist/client.js` 约 285 KB |
-| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **91/91 全过**（15 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
+| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **98/98 全过**（16 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
+| Desktop 内置 Node v24.22.3 复跑 | Desktop 内置 `node.exe --test` 跑 Core+适配器 | 共 133 项：**132 通过、0 失败、1 POSIX 跳过**（适配器 98/98 全过） |
+| 固定名 Release 包打包 | `pnpm run pack:plugin` | 产出 `artifacts/dreamora-dsh-plugin.tgz`（337,114 B），包含双语 README/LICENSE/`cordis.patch.yml`，不含截图，`pnpm-lock.yaml` diff 为 0 |
 | 真实 DSH 组合根冒烟 | `pnpm run smoke:dsh` | **5/5 场景**（`ws` 43 项、`bare` 12、`ws-reboot` 10、`install` 9、`web` 20）全过；官方 `runPluginCommand` 离线装卸；外网尝试 0 |
 | 完整浏览器真人鼠标 E2E | `pnpm run smoke:web-browser` | 完整 `dsh-web-app` + 无头 Edge **19/19 项**全过（跳过模型引导、增改查/搜索/来源/导入导出/版本冲突/二次删除、WS 101），`realHomeDiffs=0` |
 | alpha.2 离线真实循环冒烟 | `pnpm run smoke:alpha2` | 真实 `dsh-agent-loop` + 内存假模型：召回进入模型实际 `options.messages`、后台抽取带来源 locator 落库、外网 TCP 连接 0 |

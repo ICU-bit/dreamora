@@ -1,5 +1,40 @@
 # Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
+## 最新交接（2026-12-30：0.1.0 上架包本地修复完成，未 commit / 未 push）
+
+> **边界说明：** 用户先授权本地修复，随后明确回复“我授权全部，去做吧”，**现已授权本地 commit、push `main`、推送 `v0.1.0` tag 触发 Release 工作流、隔离临时 profile 在线 URL 安装复测及 Fork `awesome-dsh-plugin` 提交上架 PR**。工作区当前在 `main`（基点 `4960f84`）之上有未提交修改（`pnpm-lock.yaml` 干净无 diff）。`artifacts/` 已加入 `.gitignore`，产物在 `F:\如我所梦\artifacts\`。
+
+### 本批已完成的修复
+1. **包清单 `packages/dsh-plugin/package.json`**：版本 `0.1.0`（纯 X.Y.Z，满足 `dshmarket` 的 `/releases/latest` 更新正则 `^v?\d+\.\d+\.\d+$`）；删 `private: true`；更新描述；补 `repository`（含 `directory: packages/dsh-plugin`）、`homepage`、`bugs`、`keywords`；`engines.node` 改为 `"^24.22.3 || >=26.13.1"`、`engines.dsh` 保持 `">=0.4.0-rc.1 <0.5.0"`；6 个 `@deepseek-ai/dsh-*` peer 放宽到 `>=0.4.0-rc.1 <0.5.0`（8 个 peer 仍全 optional）。`pnpm-lock.yaml` 零 diff、`--frozen-lockfile` 通过。
+2. **锁文件污染根因与构建链**：`pnpm-workspace.yaml` 加 `managePackageManagerVersions: false`、`packageManagerStrict: false`（修掉 pnpm 12 往 `pnpm-lock.yaml` 开头注入 177 行 `@pnpm/exe` + `packageManagerDependencies` 双 YAML 文档的 bug）。新增 `scripts/build-workspace.mjs`，根 `build`/`test`/`smoke:*`/`bench:search` 不再在脚本内调内层全局 `pnpm` shim（本机 PATH 上的 pnpm 12 package-manager-store 符号链接已损坏，会报 `ERR_PNPM_STORE_DIR_REGISTER_PROJECT_CREATE_SYMLINK`）。
+3. **打包与 Release 自动化**：新增根命令 `pnpm run pack:plugin`（`scripts/pack-dsh-plugin.mjs`），拒绝带 prerelease 后缀的版本，先 build 再 pack，断言 lockfile 哈希不变，输出 `artifacts/dreamora-dsh-plugin-0.1.0.tgz` 和固定名 **`artifacts/dreamora-dsh-plugin.tgz`**（337,114 B，SHA-256 `2b8a61a690ce7c2337947d555a82fed96f06762b6577fcecb5e9d70f002ae6a9`，含 `dist/`、`README.md`、`README.zh-CN.md`、`LICENSE`、`cordis.patch.yml`、`package.json`，不含截图）。新增 `.github/workflows/release.yml`（仅 `v*` tag 或手动输入 tag 触发；强校验 tag 为 `vX.Y.Z` 且等于 `v${package.json.version}`；装纯 JS pnpm 10 + frozen lockfile → typecheck → pack → manifest 契约测试 → 用官方 `gh` CLI 上传 `dreamora-dsh-plugin.tgz` 到 **非 Prerelease 且 Latest** 的 Release）。
+4. **市场展示材料**：包目录新增面向用户的 `README.md` / `README.zh-CN.md`（含固定 URL `https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz`）、`screenshots.json`（3 项）及 `assets/*.png`（从 `docs/assets` 复制已脱敏图，不进 tar 包）。`cordis.patch.yml` 清掉 “local checkout only / not applied automatically” 误导注释；`tsdown.config.mjs` 宿主 target 改 `node24`。
+5. **文档去重与同步**：修复 `docs/zh-CN/dsh-adapter.md`（原 147 行表格拼接损坏）与 `docs/en/dsh-adapter.md`（原 139 行同样损坏）重复拼接问题，现在各自只有一份标题 + 完整第 1–7 节正文；同步更新中英文 README、development.md、CHANGELOG 版本/Node 要求/测试数字。新增 `test/package-manifest.test.mjs`（7 项）防回归。
+
+### 验证结果（全部在隔离环境，真实 profile 未改）
+- Node v26.15.1：5 步 `typecheck` exit 0；`build-workspace.mjs` exit 0；Core 34 过/1 POSIX 跳过 + 适配器 **98/98**（共 132 过/1 跳过/0 失败）。
+- **DSH Desktop 自带 Node v24.22.3**：Core+适配器 133 项 **132 通过、0 失败、1 POSIX 跳过**；FTS5 trigram 与中文 `Intl.Segmenter` 单独实测通过。因此 `engines.node` 放宽到 `^24.22.3 || >=26.13.1` 有测试依据。
+- **隔离冒烟 `node scripts/smoke-dsh-profile.mjs`**（DSH `0.4.0-rc.2`）：`ws` 43、`bare` 12、`ws-reboot` 10、`install` 9（官方 `runPluginCommand` 离线 add → boot → remove → boot 本批 337,114 B 的 0.1.0 包）、`web` 20 **全部通过**；`networkAttempts=0`、真实 `~/.dsh` 与 `~/.agents` 元数据 diff = **0**；lockfile diff = 0。
+- 目录条目用 `awesome-dsh-plugin` 官方 `scripts/lib/entries.mjs` 的 `validateEntries` 跑过：**`problems: []`**，slug 为 `ICU-bit__dreamora--packages-dsh-plugin`；用本机 `dshmarket@1.88.11` 的 `satisfiesRange` 验 `0.4.0-rc.1` 与 `0.4.0-rc.2` 均 true。
+
+### 对外执行顺序（已获用户全部授权）
+1. 本地 commit（包含 HANDOFF 本次更新），推 `main` 到 `ICU-bit/dreamora`（若本机直连 GitHub 被 reset/TLS 超时，按 `github-push-via-cloud-vm` 经验走云主机代推，云主机上不要改写提交哈希）。确保 GitHub 上 `packages/dsh-plugin/package.json` 的 `version` 为 `0.1.0`。
+2. 在远端 main 的对应提交打 tag `v0.1.0` 并 push tag（或先建 tag 再触发 workflow_dispatch）→ GitHub Actions `Release DSH plugin` 自动构建并创建非 Prerelease、Latest 的 Release，附件固定为 `dreamora-dsh-plugin.tgz`。合并目录 PR 前，先用隔离临时 profile 实测一次从 URL `https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz` 在线安装（注意验证后清理临时 profile，不碰真实 profile）。若改为本机手动建 Release，则必须不勾 Pre-release、tag `v0.1.0`、只传固定文件名 `dreamora-dsh-plugin.tgz`。
+3. Fork `awesome-dsh-plugin/awesome-dsh-plugin`，**只新增** `data/plugins/ICU-bit__dreamora--packages-dsh-plugin.yml`（不加注释、不改 README、不写 `npm:` 键），提 PR。内容：
+```yaml
+url: https://github.com/ICU-bit/dreamora/tree/main/packages/dsh-plugin
+name: ICU-bit/dreamora#dsh-plugin
+category: memory
+description:
+  en: Local-first SQLite memory with workspace, project and global scopes, source readback and revocation, and a built-in Memory Center panel.
+  zh: 本地优先的 SQLite 记忆插件，支持工作区、项目与全局作用域、来源回读与撤权，以及内置记忆中心面板。
+tarball: https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz
+```
+4. 后续发新版更新机制：把 `packages/dsh-plugin/package.json` 的 `version` 升到新 `X.Y.Z`（不能带 `-beta/-alpha` 后缀，否则 `dshmarket` 的 `publishedReleaseUpdate` 拒绝自动更新），push main 后打同名 `vX.Y.Z` tag 触发工作流；`dshmarket` 会自动指向新 `latest/download/dreamora-dsh-plugin.tgz`（无需再改目录 PR）。
+
+---
+
+
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
 
 ## -4. 最新批次（2026-12-30 晚·记忆管理工作区不随切换更新修复，Desktop 真机验收通过；用户已授权推送）
