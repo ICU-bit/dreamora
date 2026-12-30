@@ -66,6 +66,85 @@ export interface ApiFailureView {
 
 export type ApiOutcome<T> = T | ApiFailureView
 
+export interface AutomationStatusView {
+  readonly autoExtractMode: string
+  readonly autoRecallEnabled: boolean
+  readonly localOnlyWorkspaceIds?: readonly string[]
+  readonly extract: Record<string, unknown> | null
+  readonly governor: Record<string, unknown> | null
+  readonly recall: Record<string, unknown> | null
+}
+
+export interface ConfigSnapshotView {
+  readonly ok: true
+  readonly values: Record<string, unknown>
+  readonly defaults: Record<string, unknown>
+  readonly revision: string
+  readonly writable: boolean
+  readonly configFilePath: string
+  readonly openaiApiKeyConfigured: boolean
+  readonly openaiApiKeyEnvSet: boolean
+  readonly liveKeys: readonly string[]
+  readonly reloadKeys: readonly string[]
+  readonly automation: AutomationStatusView | null
+}
+
+export interface ConfigUpdateResultView {
+  readonly ok: true
+  readonly applied: 'live' | 'reload' | string
+  readonly message: string
+  readonly backupPath?: string
+}
+
+export interface HostProviderOptionView {
+  readonly id: string
+  readonly name: string
+}
+
+export interface HostModelOptionView {
+  readonly id: string
+  readonly name: string
+}
+
+export interface ModelOptionsResultView {
+  readonly ok: true
+  readonly providers?: readonly HostProviderOptionView[]
+  readonly provider?: string
+  readonly models?: readonly HostModelOptionView[] | readonly string[]
+  readonly endpoint?: string
+}
+
+export interface ModelTestResultView {
+  readonly ok: true
+  readonly provider: string
+  readonly model: string
+  readonly sample: string
+  readonly message: string
+  readonly usage: { readonly inputTokens: number; readonly outputTokens: number } | null
+}
+
+export interface ModelOptionsInputView {
+  readonly sessionId?: string
+  readonly mode: 'host' | 'openai'
+  readonly provider?: string
+  readonly baseUrl?: string
+  readonly apiKey?: string
+  readonly apiKeyEnv?: string
+  readonly extraHeaders?: string
+}
+
+export interface ModelTestInputView {
+  readonly sessionId?: string
+  readonly mode: 'host' | 'openai'
+  readonly provider?: string
+  readonly model?: string
+  readonly baseUrl?: string
+  readonly apiKey?: string
+  readonly apiKeyEnv?: string
+  readonly extraHeaders?: string
+  readonly reasoningEffort?: string
+}
+
 export interface ApiClient {
   overview(preferredSessionId?: string): Promise<ApiOutcome<ScopeOverview>>
   list(input: {
@@ -99,6 +178,11 @@ export interface ApiClient {
   exportData(input: { sessionId?: string; selector: ScopeSelectorView; format: 'json' | 'markdown' }): Promise<ApiOutcome<{ ok: true; count: number; content: string; filename: string }>>
   previewImport(input: { sessionId?: string; selector: ScopeSelectorView; text: string }): Promise<ApiOutcome<ImportPreviewResultView>>
   confirmImport(input: { sessionId?: string; token: string }): Promise<ApiOutcome<{ ok: true; result: { inserted: number; unchanged: number; conflicts: readonly unknown[] } }>>
+  // 以下四个设置接口为可选：旧的第三方/mock ApiClient 不带它们也能正常编译和运行记忆管理功能。
+  getConfig?(input: { sessionId?: string }): Promise<ApiOutcome<ConfigSnapshotView>>
+  updateConfig?(input: { sessionId?: string; patch: Record<string, unknown>; revision?: string }): Promise<ApiOutcome<ConfigUpdateResultView>>
+  listModels?(input: ModelOptionsInputView): Promise<ApiOutcome<ModelOptionsResultView>>
+  testModel?(input: ModelTestInputView): Promise<ApiOutcome<ModelTestResultView>>
 }
 
 export interface ApiClientOptions {
@@ -159,6 +243,19 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       if (input.sessionId !== undefined) body.sessionId = input.sessionId
       return call('import-confirm', body)
     },
+    getConfig: (input) => {
+      const body: Record<string, unknown> = {}
+      if (input.sessionId !== undefined && input.sessionId !== '') body.sessionId = input.sessionId
+      return call<ConfigSnapshotView>('config-get', body)
+    },
+    updateConfig: (input) => {
+      const body: Record<string, unknown> = { patch: input.patch }
+      if (input.sessionId !== undefined && input.sessionId !== '') body.sessionId = input.sessionId
+      if (input.revision !== undefined && input.revision !== '') body.revision = input.revision
+      return call<ConfigUpdateResultView>('config-update', body)
+    },
+    listModels: (input) => call<ModelOptionsResultView>('model-options', { ...input }),
+    testModel: (input) => call<ModelTestResultView>('model-test', { ...input }),
   }
 }
 

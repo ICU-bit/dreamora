@@ -8,7 +8,9 @@ import type { EnvironmentId } from '@deepseek-ai/dsh-workspace'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import { Config, resolveConfig } from './config.js'
+import { Config, createLiveConfig, resolveConfig } from './config.js'
+import { createDreamoraConfigAdmin } from './admin-config.js'
+import type { ConfigEditorLike, HostLlmDirectoryLike } from './admin-config.js'
 import type { ResolvedConfig } from './config.js'
 import { extractLiveRealUserMessage, extractCaptureBody, deterministicUuid } from './capture.js'
 import { formatMessageLocator } from './locator.js'
@@ -72,7 +74,8 @@ export interface PluginHandle {
  * Never installs itself into a profile, never mutates ~/.dsh and never calls a model.
  */
 export function apply(ctx: Context, rawConfig?: unknown): void {
-  const cfg = resolveConfig(rawConfig)
+  // volatile 字段实时读取引用值（热更新不重启插件）；非 volatile 字段读取本次激活快照（改动由宿主自动重挂本插件）。
+  const cfg = createLiveConfig(rawConfig, resolveConfig(rawConfig))
 
   let store: MemoryStore
   let mapFile: string
@@ -135,12 +138,15 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     let recallHandle: ReturnType<typeof registerAutoRecall> | undefined
     let governor: ModelGovernor | undefined
 
+    let syncGovernorLimits: (() => void) | undefined
+
     if (cfg.autoExtract !== 'off') {
       const modelSource = cfg.autoExtract === 'host'
         ? createHostModelSource({
           getLlm: () => ctx.get('llm') as unknown as HostLlmRuntimeLike | undefined,
           provider: cfg.hostProvider,
           model: cfg.hostModel,
+          getRoute: () => ({ provider: cfg.hostProvider, model: cfg.hostModel }),
           resolveFallbackRoute: () => {
             // Prefer the most recently observed active main-session route when no explicit route is pinned.
             const last = lastRouteBySession.values().next().value as { provider: string; model: string } | undefined
@@ -151,10 +157,19 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
           baseUrl: cfg.openaiBaseUrl,
           model: cfg.openaiModel,
           apiKeyEnv: cfg.openaiApiKeyEnv,
+          apiKey: cfg.openaiApiKey,
+          extraHeaders: cfg.openaiExtraHeadersRecord,
           allowLoopbackNoAuth: true,
+          getConnection: () => ({
+            baseUrl: cfg.openaiBaseUrl,
+            model: cfg.openaiModel,
+            apiKeyEnv: cfg.openaiApiKeyEnv,
+            apiKey: cfg.openaiApiKey,
+            extraHeaders: cfg.openaiExtraHeadersRecord,
+          }),
         })
 
-      governor = new ModelGovernor({
+      const activeGovernor = new ModelGovernor({
         source: modelSource,
         rateLimitPerMinute: cfg.rateLimitPerMinute,
         budgetUsd: cfg.budgetUsd,
@@ -164,19 +179,30 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         // Fail closed if every remaining scope became local-only (revocation hook re-checked at dispatch).
         isAuthorized: () => true,
       })
+      governor = activeGovernor
+      syncGovernorLimits = () => {
+        activeGovernor.updateLimits({
+          rateLimitPerMinute: cfg.rateLimitPerMinute,
+          budgetUsd: cfg.budgetUsd,
+          inputPricePerMillion: cfg.inputPricePerMillion,
+          outputPricePerMillion: cfg.outputPricePerMillion,
+        })
+      }
 
       extractor = new DreamoraAutoExtractor({
         store,
         resolver,
-        governor,
+        governor: activeGovernor,
         sessionQuery,
         mode: cfg.autoExtract,
         isLocalOnlyScope,
-        maxBodyChars: cfg.maxBodyChars,
-        minChars: cfg.extractionMinChars,
-        debounceMs: cfg.extractionDebounceMs,
-        timeoutMs: cfg.extractionTimeoutMs,
-        maxOutputTokens: cfg.extractionMaxOutputTokens,
+        // getter 让抽取批次在防抖/解析时读取最新参数，热更新无需重建抽取器实例。
+        get maxBodyChars() { return cfg.maxBodyChars },
+        get minChars() { return cfg.extractionMinChars },
+        get debounceMs() { return cfg.extractionDebounceMs },
+        get timeoutMs() { return cfg.extractionTimeoutMs },
+        get maxOutputTokens() { return cfg.extractionMaxOutputTokens },
+        get reasoningEffort() { return cfg.reasoningEffort },
       })
 
       if (cfg.autoExtract === 'host') {
@@ -204,12 +230,21 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       recallHandle = registerAutoRecall(ctx, {
         store,
         resolver,
-        maxItems: cfg.autoRecallMaxItems,
-        maxChars: cfg.autoRecallMaxChars,
-        timeoutMs: cfg.autoRecallTimeoutMs,
-        includeGlobal: cfg.autoRecallGlobal,
+        get maxItems() { return cfg.autoRecallMaxItems },
+        get maxChars() { return cfg.autoRecallMaxChars },
+        get timeoutMs() { return cfg.autoRecallTimeoutMs },
+        get includeGlobal() { return cfg.autoRecallGlobal },
       })
     }
+
+    // 宿主提交 volatile 配置时只原地更新引用并发出此事件；这里同步限流/预算到运行中的守卫，其余 getter 自动生效。
+    ;(ctx.on as unknown as (name: string, cb: () => void, opts?: { global?: boolean }) => void).call(ctx, 'loader/volatile-update', () => {
+      try {
+        syncGovernorLimits?.()
+      } catch {
+        // 守卫参数同步异常绝不冒泡到宿主事件总线。
+      }
+    }, { global: true })
 
     const automationService: DreamoraAutomationService = {
       status: () => ({
@@ -292,6 +327,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     registerCaptureNotice(ctx, {
       capturePrefixes: cfg.capturePrefixes,
       maxBodyChars: cfg.maxBodyChars,
+      getCaptureOptions: () => ({ capturePrefixes: cfg.capturePrefixes, maxBodyChars: cfg.maxBodyChars }),
       resolveWorkspaceScope: (sessionId, origin) => {
         const resolved = resolver.resolveScope(sessionId, origin, { kind: 'workspace' }, { createProject: false })
         return resolved.ok && resolved.scope.kind === 'workspace' ? resolved.scope : undefined
@@ -329,7 +365,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
           }
         }
 
-        const body = extractCaptureBody(message.text, cfg.capturePrefixes, cfg.maxBodyChars)
+        const body = extractCaptureBody(message.text, cfg.capturePrefixes, cfg.maxBodyChars) // cfg 实时读取最新前缀与上限
         if (body === undefined) return
 
         const resolved = resolver.resolveScope(sid, origin, { kind: 'workspace' }, { createProject: false })
@@ -358,6 +394,12 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     registerDataCommandsLifecycle(ctx, dataAdmin)
 
     if (cfg.enableAdminHttpApi) {
+      const configAdmin = createDreamoraConfigAdmin({
+        getConfigEditor: () => ctx.get('configEditor') as unknown as ConfigEditorLike | undefined,
+        getLiveConfig: () => cfg,
+        getAutomationStatus: () => automationService.status(),
+        getHostLlm: () => ctx.get('llm') as unknown as HostLlmDirectoryLike | undefined,
+      })
       registerAdminHttpLifecycle(ctx, {
         store,
         resolver,
@@ -366,6 +408,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         dataAdmin,
         onMemoryRemoved,
         onMemoryCorrected,
+        configAdmin,
         getAutomationStatus: () => automationService.status(),
         isMainSession: (sessionId) => {
           try {
@@ -479,6 +522,9 @@ export type {
   WorkspaceRegistryLike,
 } from './types.js'
 export type { ResolvedConfig } from './config.js'
+export { ALL_CONFIG_KEYS, LIVE_CONFIG_KEYS, RELOAD_CONFIG_KEYS, createLiveConfig } from './config.js'
+export { DREAMORA_ENTRY_ID, createDreamoraConfigAdmin } from './admin-config.js'
+export type { ConfigAdminDeps, ConfigAdminService, ConfigEditorLike, HostLlmDirectoryLike } from './admin-config.js'
 export {
   ADMIN_HTTP_PATH_PREFIX,
   ADMIN_HTTP_ENDPOINTS,
@@ -498,6 +544,8 @@ export {
   ModelSourceError,
   createHostModelSource,
   createOpenAiCompatibleModelSource,
+  listOpenAiCompatibleModels,
+  resolveOpenAiModelsUrl,
   resolveOpenAiChatCompletionsUrl,
   parseOpenAiChatResponseBody,
 } from './model-source.js'

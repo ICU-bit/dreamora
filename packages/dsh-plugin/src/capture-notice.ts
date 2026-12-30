@@ -61,6 +61,8 @@ function captureNoticeMemoryId(message: unknown): string | undefined {
 export interface CaptureNoticeDeps {
   readonly capturePrefixes: readonly string[]
   readonly maxBodyChars: number
+  /** 热更新读取器：前缀与字数上限可在不重挂插件的情况下实时修改。 */
+  readonly getCaptureOptions?: () => { readonly capturePrefixes: readonly string[]; readonly maxBodyChars: number }
   readonly resolveWorkspaceScope: (sessionId: string, origin?: string | undefined) => Scope | undefined
 }
 
@@ -98,7 +100,8 @@ export function registerCaptureNotice(ctx: Context, deps: CaptureNoticeDeps): ()
         if (text === undefined) continue
         const msgId = (candidate as { id?: unknown }).id
         if (typeof msgId !== 'string' || msgId.length === 0 || (inputIds.size > 0 && !inputIds.has(msgId))) return decision
-        const body = extractCaptureBody(text, deps.capturePrefixes, deps.maxBodyChars)
+        const cap = deps.getCaptureOptions?.() ?? { capturePrefixes: deps.capturePrefixes, maxBodyChars: deps.maxBodyChars }
+        const body = extractCaptureBody(text, cap.capturePrefixes, cap.maxBodyChars)
         if (body === undefined) return decision
 
         const { memoryId } = computePrefixCaptureIds(sid, msgId, scope.id)

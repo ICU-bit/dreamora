@@ -44,7 +44,7 @@ Dreamora 让智能体跨会话记住项目决策与偏好，同时守住**项目
 ### 给主智能体用的和你手动用的
 - **5 个模型工具**：`dreamora_search`、`dreamora_save`、`dreamora_correct`、`dreamora_forget`、`dreamora_source`。子智能体通过官方 `restrict({ deny })` 隐藏全部 5 个且在 `execute` 层二次拒绝，其他插件工具完全不受影响。
 - **规则前缀采集**：主会话里 `记住：` 或 `记一下：` 开头的消息确定性入库（fork/重放不重复计证，幂等 UUID），前缀可在配置里改，**0 模型调用**。
-- **「记忆中心」Web 界面**：挂进 DSH Web 侧栏 + 主面板，支持工作区/全局范围浏览、中文检索、手动新增与更正、展开来源读原话、删除二次确认、JSON/Markdown 浏览器 Blob 导出、文件选择导入预览与确认。全部请求走 **10 条 owner-only POST 路由**（`/api/dreamora-admin/*`）：非 owner 请求在 handler 前返回 **403**，非 POST 方法返回 **404/405**，body 里伪造子代理 `sessionId` 或 `origin` 一律忽略。
+- **「记忆中心」Web 界面**：挂进 DSH Web 侧栏 + 主面板，支持工作区/全局范围浏览、中文检索、手动新增与更正、展开来源读原话、删除二次确认、JSON/Markdown 浏览器 Blob 导出、文件选择导入预览与确认。全部请求走 **14 条 owner-only POST 路由**（`/api/dreamora-admin/*`）：非 owner 请求在 handler 前返回 **403**，非 POST 方法返回 **404/405**，body 里伪造子代理 `sessionId` 或 `origin` 一律忽略。
 - **人类专用控制（绝不进模型工具表）**：`ctx.dreamoraData` 服务与 6 个斜杠命令：`/dreamora-export-json`、`/dreamora-export-markdown`、`/dreamora-import-preview`、`/dreamora-import-confirm`、`/dreamora-backup`、`/dreamora-restore-copy`（`recordInput: false`，参数不进模型上下文）。全库恢复**只写到新文件**且必须显式确认旧快照回滚风险，绝不覆盖现用库。
 
 ### alpha.2 后台智能化（显式开启，默认关闭）
@@ -86,6 +86,10 @@ dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-de
 - 官方 `runPluginCommand` 会执行 `pnpm add`，自动把 `@dreamora/dsh-plugin` 写进 `dsh.profile.bundles` 激活，并校验 `engines.dsh`。
 - 打开 DSH Web 左侧栏点「**记忆中心**」即可使用（不配 API Key 也能本地增删改查）。
 - 卸载 `dsh plugin --profile <profile名> remove @dreamora/dsh-plugin` 会注销工具、路由和命令，但**保留磁盘上的记忆数据库不删**。
+
+## 在「记忆中心」图形化修改全部设置
+
+打开 DSH 侧栏「**记忆中心**」，顶部切换到「**插件设置**」标签，即可直接配置全部 28 个可选项：功能开关、思考深度（`reasoning_effort`）、宿主模型 provider/model、OpenAI 兼容接口地址/模型/API Key（直填密钥优先于环境变量，界面永不回显明文）/附加请求头、规则采集前缀与隔离名单、限流/预算/单价、自动抽取与召回细项。页面可拉取宿主或接口的模型目录，也可手动点击「测试连接」做一次 `maxTokens=32` 的最小连通测试（只有点击按钮才会触发这一次模型调用）。23 个参数热更新即时生效，其余 5 个结构项保存时由官方 `configEditor` 原子写入 profile `cordis.patch.yml` 并自动重挂插件，写前自动备份配置。
 
 ## alpha.2 自动化配置示例
 
@@ -149,7 +153,7 @@ docs/
 
 | 文档 | 内容 |
 | --- | --- |
-| [中文适配层契约](docs/zh-CN/dsh-adapter.md) · [English adapter doc](docs/en/dsh-adapter.md) | 精确 scope、5 工具、6 斜杠命令、10 路由、全部配置项、已验证/未验证矩阵 |
+| [中文适配层契约](docs/zh-CN/dsh-adapter.md) · [English adapter doc](docs/en/dsh-adapter.md) | 精确 scope、5 工具、6 斜杠命令、14 路由、全部配置项、已验证/未验证矩阵 |
 | [完整中文设计稿](docs/zh-CN/development.md) · [English design](docs/en/development.md) | 架构边界、记忆生命周期、模型与隐私设计、版本门槛及 alpha.1/alpha.2 进度快照 |
 | [UI 扩展机制调研（中文）](docs/zh-CN/ui-extension-research.md) · [English](docs/en/ui-extension-research.md) | DSH Web 槽位、ModuleLoader、client bundle 机制与实测落地记录 |
 | [Roadmap 路线图](ROADMAP.md) · [Changelog](CHANGELOG.md) | 各阶段验收门槛与详细的未发布实现记录 |

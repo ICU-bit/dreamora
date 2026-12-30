@@ -224,6 +224,7 @@ export interface AutoExtractorDeps {
   readonly debounceMs: number
   readonly timeoutMs: number
   readonly maxOutputTokens: number
+  readonly reasoningEffort?: string
   readonly maxPendingMessages?: number
 }
 
@@ -419,6 +420,7 @@ export class DreamoraAutoExtractor {
           user: userPrompt,
           maxTokens: this.deps.maxOutputTokens,
           timeoutMs: this.deps.timeoutMs,
+          ...((this.deps.reasoningEffort ?? '') !== '' ? { reasoningEffort: this.deps.reasoningEffort } : {}),
           signal: this.lifeAbort.signal,
         })
         this.modelCallsSucceeded += 1

@@ -1,6 +1,20 @@
-# Dreamora · 开发交接｜2026-12-30（alpha.2 完成；Desktop 真机 profile 安装与全链路验收通过；save 死循环与前缀回执修复已推远端）
+# Dreamora · 开发交接｜2026-12-30（记忆中心插件设置页已开发并联调 Desktop；save 死循环与前缀回执修复 `0be54c15` 已推远端）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
+
+## -1. 最新批次（2026-12-30 晚·记忆中心「插件设置」页，已真机验收并获用户授权 commit + push，提交哈希以 git log -1 为准）
+
+- **背景与需求**：用户问「插件目前的图形化设置在哪里」，得知此前只能手改 `cordis.patch.yml` 后要求「在记忆中心里面配置所有可选配置 + 接口/模型/思考深度」。本批代码已全部写入 `F:\如我所梦` 工作区，HEAD 仍为 `0be54c15`。
+- **配置拆分**：`Config` 共 28 键——23 个 `LIVE_CONFIG_KEYS`（`.volatile()`，传给 `apply` 的是带 `.get()` 的 Volatile 引用对象，由 `createLiveConfig` 包装成实时 getter 属性对象供模型源/抽取/召回/采集/守卫动态读取，并监听 `loader/volatile-update` 刷新 `ModelGovernor` 限流与价格参数）；5 个 `RELOAD_CONFIG_KEYS`（`databasePath`、`enableProjectScope`、`enableAdminHttpApi`、`autoExtract`、`autoRecall`）非 volatile，改值时由 Cordis Loader 自动重挂本插件 fiber。
+- **新增 3 键**：`openaiApiKey`（`role:'secret'` 直填 Key，优先于 `openaiApiKeyEnv`，服务端 `config-get` 只回布尔标志，绝不回传明文）、`reasoningEffort`（空串不发送；正则 `^[A-Za-z0-9._-]{1,32}$`；OpenAI 请求体发 `reasoning_effort`）、`openaiExtraHeaders`（多行 `Name: Value` 文本，`parseExtraHeadersText` 解析，禁覆盖鉴权/Host/Content-Type 头；用字符串而非 `z.dict` 是因为 `z.dict` 会触发 TS2883 不可移植声明错误）。
+- **持久化与热重挂链路**：新文件 `src/admin-config.ts`（`createDreamoraConfigAdmin`）+ `http-api.ts` 新增 4 条 POST 路由（`config-get`、`config-update`、`model-options`、`model-test`，总 14 条）。保存走 `ctx.get('configEditor').edit(entry, change)`（`entry.id === 'dreamora'` 来自 `DREAMORA_ENTRY_ID`），在 `change(current, inherited)` 临界区内做配置哈希 `expectedRevision` 乐观锁和 `resolveConfig` 预检，写前备份 profile 补丁文件到 `%LOCALAPPDATA%\Dreamora\config-backups\`。**注意**：`config-update` 在 `await editor.edit(...)` 返回后绝不访问旧 `store`/旧闭包（插件 fiber 可能已重挂），只根据 `applied: 'live'|'reload'` 返回文本。
+- **模型目录与测试连接边界**：`listModels` 对 `host` 只合并 `listProviders`/`listConfigurableProviders`（传了 `provider` 才调 `llm.listModels(provider)`），**绝不发模型生成请求**；对 `openai` GET `/models`（URL 由 `resolveOpenAiModelsUrl` 从 `/chat/completions` 推导），支持草稿 `apiKey` 仅内存临时用。`testModel` 只在用户点界面「测试连接」按钮时发 1 次 `maxTokens: 32` 补全；自动化测试全部用假 `fetchImpl`/假 `llm`，零外网模型调用。
+- **前端**：`MemoryCenter.tsx` 顶部新增 `role="tablist"`（`data-memory-tab="memories"` / `data-memory-tab="settings"`）；`SettingsPanel.tsx` 导出纯展示 `SettingsFormView`（27 个 `data-settings-field` 普通字段 + 密码框 `openaiApiKey`）、纯函数 `draftFromValues`/`buildConfigPatch`/`countDirtyFields`/`parseLines` 与容器 `SettingsPanel`（同步单飞门闩、防旧异步覆盖、保存后清空 Key 输入并按 `applied` 重拉 `config-get` 刷新 baseline）。`src/client/api.ts` 4 个新方法声明为**可选**以兼容已有测试 mock。
+- **验证计数**：`tsc` host / `tsconfig.tests.json` / client 三套全 0 错误；`node --test test/*.test.mjs` **83/83 全过**（基线 66 + 新增 17；`http-api.test.mjs` 路由计数 10→14）。测试文件 `test/admin-config.test.mjs`、`test/settings-ui.test.mjs`。
+- **真机部署与 CDP 验收结果（已完成，2026-12-30）**：已用官方 `runPluginCommand` 安装进本机 `desktop` profile，当前 `package.json` 依赖指向 `file:C:/Users/nomore/AppData/Local/Dreamora/install/settings-v2/dreamora-dsh-plugin-0.0.0-development.tgz`。验收后已**正常模式重启 Desktop（无 `--remote-debugging-port`）**。安装脚本与结果 JSON 在 `%LOCALAPPDATA%\Dreamora\install\settings-v2\`，界面截图 `%LOCALAPPDATA%\Dreamora\install\dreamora-settings-panel.png`。
+- **真机抓出并已修的 UI 缺陷**：`handleSave` 原先在请求开始时不清旧 `banner`，导致新保存进行中界面上一直挂着上一轮「已保存」的 success 横幅（测试脚本读到了旧横幅误以为已返回）。已在 `SettingsPanel.tsx` `handleSave` 加锁后立即 `setBanner({ kind: 'info', text: '正在保存配置，请稍候…' })`，重新 build、83/83 测试通过并重新打包装入 settings-v2。
+- **真机 CDP 严格验收全过（0 付费模型调用，未点测试连接按钮）**：① 侧栏记忆中心顶部出现「记忆管理 / 插件设置」两个 tab，设置页 28 个 `data-settings-field` 控件齐（含 `type=password` 的 `openaiApiKey`）；② `config-get` `writable:true` 且 `values` 不含 `openaiApiKey` 字段；③ 点「加载宿主 Provider」拉到 46 个宿主 Provider（0 次生成调用）；④ 界面连续 5 次真实保存全部按预期分类通过：`reasoningEffort` 改 `low`（live 即时生效、banner「无需重挂」）→ `autoRecall` 改 `true`（reload、banner「宿主已自动重载」、fiber 重挂后 14 条 HTTP 路由仍正常 200 `overview.ok`）→ `autoRecall` 恢复 `false`（reload）→ `reasoningEffort` 恢复 `""`（live）；⑤ 最终磁盘 `cordis.patch.yml` 只给 `- id: dreamora` 写入 `config: { reasoningEffort: "", autoRecall: false }`，其余 31 个 `- id:` 条目（含原有 `agent-default-model` 的 `reasoningEffort: low`）一字未动；⑥ 每次保存自动写入 `%LOCALAPPDATA%\Dreamora\config-backups\` 备份（实测生成 8 个备份文件）。
+- **待用户拍板**：用户已于 2026-12-30 20:00 左右授权 commit + push 本批全部改动（源码、测试、文档与 HANDOFF/CHANGELOG 一起提交）。
 
 ## 0. 下班终态快照（2026-12-30 收工写入，下次开会话先看这一节即可）
 

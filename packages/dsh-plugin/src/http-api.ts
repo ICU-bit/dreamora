@@ -8,6 +8,7 @@ import { fail } from './types.js'
 import type { Failure, ScopeSelector, SessionQueryLike, WorkspaceRegistryLike } from './types.js'
 import type { ScopeResolver } from './scope.js'
 import type { DreamoraDataAdmin } from './exchange.js'
+import type { ConfigAdminService } from './admin-config.js'
 
 /**
  * Owner-only browser/admin HTTP surface mounted through `ctx.connection.fetch.register`.
@@ -37,6 +38,10 @@ export const ADMIN_HTTP_ENDPOINTS = [
   'export-markdown',
   'import-preview',
   'import-confirm',
+  'config-get',
+  'config-update',
+  'model-options',
+  'model-test',
 ] as const
 
 export type AdminHttpEndpoint = (typeof ADMIN_HTTP_ENDPOINTS)[number]
@@ -72,6 +77,8 @@ export interface DreamoraAdminHttpDeps {
   readonly onMemoryCorrected?: (scope: Scope, previousBody: string | undefined) => void
   /** Optional alpha.2 automation/governor status snapshot included in `overview`. */
   readonly getAutomationStatus?: () => unknown
+  /** 设置页配置读写与模型目录/连通性测试服务（仍受下方 HTTP 主会话鉴权保护，不向模型暴露）。 */
+  readonly configAdmin?: ConfigAdminService
 }
 
 const CORE_WRITE_CODES = new Set([
@@ -417,6 +424,37 @@ async function handleEndpoint(
         origin: undefined,
         token: body.token,
       })
+    }
+
+    case 'config-get': {
+      const caller = resolveHttpCallerSession(deps, body.sessionId)
+      if (!caller.ok) return caller
+      if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
+      return deps.configAdmin.getConfig()
+    }
+
+    case 'config-update': {
+      const caller = resolveHttpCallerSession(deps, body.sessionId)
+      if (!caller.ok) return caller
+      if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
+      return deps.configAdmin.updateConfig({
+        patch: body.patch,
+        ...(typeof body.revision === 'string' ? { expectedRevision: body.revision } : {}),
+      })
+    }
+
+    case 'model-options': {
+      const caller = resolveHttpCallerSession(deps, body.sessionId)
+      if (!caller.ok) return caller
+      if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
+      return deps.configAdmin.listModels(body)
+    }
+
+    case 'model-test': {
+      const caller = resolveHttpCallerSession(deps, body.sessionId)
+      if (!caller.ok) return caller
+      if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
+      return deps.configAdmin.testModel(body)
     }
   }
 }

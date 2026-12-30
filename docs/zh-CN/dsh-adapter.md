@@ -76,7 +76,7 @@
 
 最小「记忆中心」为**单包双端**落地：宿主侧新增 `src/http-api.ts`，客户端侧新增 `src/client/`（`api.ts`、`MemoryCenter.tsx`、`index.ts`）。整个管理面只服务人类在浏览器里的本地操作，**不注册任何模型工具**（`dreamora_*` 工具数恒为 5），**不依赖任何模型或额外服务**。
 
-- **宿主路由注册与生命周期**：`createDreamoraAdminRoutes(deps)` 产出 10 条 `{ path, methods: ['POST'], requestBody: 'buffered', fetch }` 路由（前缀 `ADMIN_HTTP_PATH_PREFIX = '/api/dreamora-admin'`）。`registerAdminHttpLifecycle` 用 `ctx.inject(['connection'], ...)` 软依赖官方 `ctx.connection.fetch.register`：宿主没有 `connection` 服务（如纯 `dsh-base` profile）时插件照常激活、不注册 HTTP；后续热挂载 `connection` 时自动挂上，插件卸载时 Cordis effect 自动把 10 条路由全部从 Connection 路由表注销（再请求返回官方 404）。可用配置项 `enableAdminHttpApi: false` 关闭整个 HTTP 面。
+- **宿主路由注册与生命周期**：`createDreamoraAdminRoutes(deps)` 产出 14 条 `{ path, methods: ['POST'], requestBody: 'buffered', fetch }` 路由（前缀 `ADMIN_HTTP_PATH_PREFIX = '/api/dreamora-admin'`）。`registerAdminHttpLifecycle` 用 `ctx.inject(['connection'], ...)` 软依赖官方 `ctx.connection.fetch.register`：宿主没有 `connection` 服务（如纯 `dsh-base` profile）时插件照常激活、不注册 HTTP；后续热挂载 `connection` 时自动挂上，插件卸载或配置重挂时 Cordis effect 自动把 14 条路由全部从 Connection 路由表注销（再请求返回官方 404）。可用配置项 `enableAdminHttpApi: false` 关闭整个 HTTP 面。
 - **权限与调用者身份防线**：
   1. **非 owner 一律 403**：由官方 `HostConnectionService` 的共享 `/api` 分发器在调用 handler 之前判定 `peer.principal.kind !== 'owner'` → 直接返回 403 `forbidden`，handler 0 次执行（已在真实 `HostConnectionService` 上实测 10/10 路由）。
   2. **origin 绝不来自请求体**：路由忽略请求体里的 `origin` 字段，内部一律以 `origin: undefined` 调 `ScopeResolver`/`DreamoraDataAdmin`/`readAuthorizedSource`。
@@ -96,7 +96,12 @@
   | `export-json` / `export-markdown` | `{ sessionId?, selector? }` | `{ ok:true, scope, count, content, filename }`（`.json` / `.md`） |
   | `import-preview` | `{ sessionId?, selector?, text }` | 预览冲突拆分、`sensitiveRecords` 警告计数与单次 `token` |
   | `import-confirm` | `{ sessionId?, token }` | `{ ok:true, ... }`（token 单次使用） |
+| `config-get` | `{ sessionId? }` | `{ ok:true, values（不含 openaiApiKey）, defaults, revision, writable, configFilePath, openaiApiKeyConfigured, openaiApiKeyEnvSet, liveKeys, reloadKeys, automation }` |
+| `config-update` | `{ sessionId?, patch, expectedRevision? }` | `{ ok:true, applied:'live'|'reload', message, backupPath? }`（乐观锁冲突 `CONFIG_CONFLICT`） |
+| `model-options` | `{ sessionId?, mode:'host'|'openai', provider?, baseUrl?, apiKey? }` | `{ ok:true, providers?, models, message }`（只拉模型目录，不发模型生成请求；草稿 `apiKey` 仅内存临时用且不落盘、不回显） |
+| `model-test` | `{ sessionId?, mode:'host'|'openai', provider?, model?, baseUrl?, apiKey?, reasoningEffort? }` | **仅用户手动点击触发一次极小补全（`maxTokens:32`）**；返回 `{ ok:true, provider, model, sample, usage, message }`，失败错误脱敏 |
 
+- **记忆中心「插件设置」页（`src/client/SettingsPanel.tsx` + `src/admin-config.ts`）**：记忆中心顶栏分为「记忆管理 / 插件设置」两个标签。设置页覆盖全部 28 个配置项：23 个 `.volatile()` 实时热更新（改参数立即生效、不重挂插件 fiber），5 个结构项（`databasePath`、`enableProjectScope`、`enableAdminHttpApi`、`autoExtract`、`autoRecall`）变化时写入 profile `cordis.patch.yml` 并由 Cordis Loader 自动重挂本插件 fiber（HTTP 路由随 effect 自动注销重挂）。保存通过 `ctx.get('configEditor').edit(entry, change)` 走 YAML AST 原地修改（保留其他插件注释与 `!!js` 表达式，写前 `resolveConfig` 预检、SHA-256 配置哈希乐观锁 `expectedRevision`、写前自动备份到 `%LOCALAPPDATA%\Dreamora\config-backups`）。新增 3 个配置：`openaiApiKey`（`role:'secret'` 直填密钥，优先于环境变量，任何接口不回传明文；清除传 `""` 或 `null`）、`reasoningEffort`（思考深度：预设 `none/minimal/low/medium/high/xhigh/max` 或自填 ≤32 位字母数字 `._-`，空串不发送；宿主源传入 `reasoningEffort`，OpenAI 兼容源写入请求体 `reasoning_effort`）、`openaiExtraHeaders`（多行 `Header: Value` 文本，≤16 条，禁 `Authorization`/`Content-Type`/`Host`/`Content-Length`）。设置页还提供：宿主 provider/model 列表拉取、OpenAI `/models` 目录拉取（支持保存前草稿 Key 临时拉取）、宿主/接口分开的「测试连接（调用 1 次模型）」按钮。
 - **客户端（`src/client/`）**：`export const inject = ['slots']`。在 `ctx.effect` 内经 `ctx.slots.inject('main', ...)` 注册 `{ name: 'main', key: 'dreamora', inject: () => ({}) }` 面板，经 `ctx.slots.inject('sidebar.panellist', ...)` 注册 `{ name: 'sidebar.panellist', id: 'dreamora', order: 15, label: '记忆中心' }` 导航项（内联 SVG 图标 `DreamoraIcon`），effect 清理按先导航后面板顺序调用官方 `dispose` 函数。UI 功能：范围切换按钮（工作区/项目/全局）、中文检索（substring/words）、新建、编辑（带 `revision` 乐观锁，遇 `REVISION_CONFLICT` 提示中文冲突文案并刷新列表）、删除二次确认、来源折叠查看（原话或撤权提示）、导入文件选择 → 预览冲突/敏感警告 → 确认导入、JSON/Markdown 导出 Blob 下载。样式只用 React 内联 `style` 引用 DSH 主题 CSS 变量（带 fallback 色值），不依赖 CSS loader 或外部图标库。网络请求优先走宿主 `globalThis.__DSH_TRANSPORT__?.fetch`（不存在则回退全局 `fetch`），相对 `document.baseURI` 拼 `/api/dreamora-admin/<ep>`。
 
 ## 4. 来源查阅与撤权（`readAuthorizedSource`）
@@ -131,10 +136,13 @@
 | `capturePrefixes` | `['记住：', '记一下：']` | 规则采集前缀数组，≤32 项，每项 trim 后 1..32 字符。 |
 | `maxBodyChars` | `1000` | 规则采集正文最大 UTF-16 码元数，整数 `1..2000`（工具写入始终遵循 Core 的 `2000` 上限）。 |
 | `enableProjectScope` | `true` | 设为 `false` 时所有 `project` scope 请求返回 `PROJECT_SCOPE_DISABLED`，不会读取或修改绑定文件。 |
-| `enableAdminHttpApi` | `true` | 设为 `true` 时在宿主提供 `connection` 服务（含热挂载）时注册 10 条 owner-only `/api/dreamora-admin/*` 路由；设为 `false` 时不挂载管理 HTTP 接口（模型工具、`dreamoraData` 服务与斜杠命令不受影响）。 |
+| `enableAdminHttpApi` | `true` | 设为 `true` 时在宿主提供 `connection` 服务（含热挂载）时注册 14 条 owner-only `/api/dreamora-admin/*` 路由；设为 `false` 时不挂载管理 HTTP 接口（模型工具、`dreamoraData` 服务与斜杠命令不受影响）。 |
 | `autoExtract` | `'off'` | 后台模型自动抽取来源：`'off'`（默认，绝不发后台模型请求）、`'host'`（复用宿主 `ctx.llm` 兼容模型）、`'openai'`（独立 OpenAI 兼容接口）。 |
 | `autoRecall` | `false` | 设为 `true` 时在 `agent/pre-step` 注入本地召回结果（纯本地检索，0 模型调用）；默认 false 不注入。 |
-| `hostProvider` / `hostModel` | `''` / `''` | host 来源可选显式路由（必须同时为空或同时非空；`hostProvider` 限 `[A-Za-z0-9._-]` ≤64 字符，`hostModel` ≤128）；留空时回退到轻量 `agent/pre-step` 观察到的会话当前模型路由。 |
+| `hostProvider` / `hostModel` | `''` / `''` | host 来源可选显式路由（`hostProvider` 限 `[A-Za-z0-9._-]` ≤64 字符，`hostModel` ≤128；非 volatile 外的实时路由已由 `getRoute` 读取，仅 provider/model 仍要求同时留空或同时非空）；留空时回退到 `agent/pre-step` 观察到的会话当前模型路由。 |
+| `openaiApiKey` | `''` | `.volatile()` 且 `role:'secret'`。OpenAI 兼容接口直填 API Key（优先于 `openaiApiKeyEnv` 环境变量）；留空则读环境变量。非回环远端必须配置其一。接口读取配置只回传 `openaiApiKeyConfigured` 布尔值，绝不回传明文。 |
+| `reasoningEffort` | `''` | `.volatile()`。思考深度，空串不发送；非空须匹配 `/^[A-Za-z0-9._-]{1,32}$/`。 |
+| `openaiExtraHeaders` | `''` | `.volatile()`。附加请求头多行文本（每行 `Header: Value`，≤16 条非空行，禁覆盖 `Authorization`/`Content-Type`/`Host`/`Content-Length`），请求时经 `openaiExtraHeadersRecord` 解析合并。 |
 | `openaiBaseUrl` / `openaiModel` | `''` / `''` | `autoExtract: 'openai'` 时两者必填非空（启动校验即失败关闭）；URL 非回环必须 `https:`、禁止内嵌账密，路径自动规范化到 `/chat/completions`；不存在任何隐式默认供应商 URL。 |
 | `openaiApiKeyEnv` | `'OPENAI_API_KEY'` | 存放 OpenAI 兼容接口 Key 的环境变量名（格式 `^[A-Za-z_][A-Za-z0-9_]*# DSH 宿主适配层（`@dreamora/dsh-plugin`）
 
@@ -214,7 +222,7 @@
 
 最小「记忆中心」为**单包双端**落地：宿主侧新增 `src/http-api.ts`，客户端侧新增 `src/client/`（`api.ts`、`MemoryCenter.tsx`、`index.ts`）。整个管理面只服务人类在浏览器里的本地操作，**不注册任何模型工具**（`dreamora_*` 工具数恒为 5），**不依赖任何模型或额外服务**。
 
-- **宿主路由注册与生命周期**：`createDreamoraAdminRoutes(deps)` 产出 10 条 `{ path, methods: ['POST'], requestBody: 'buffered', fetch }` 路由（前缀 `ADMIN_HTTP_PATH_PREFIX = '/api/dreamora-admin'`）。`registerAdminHttpLifecycle` 用 `ctx.inject(['connection'], ...)` 软依赖官方 `ctx.connection.fetch.register`：宿主没有 `connection` 服务（如纯 `dsh-base` profile）时插件照常激活、不注册 HTTP；后续热挂载 `connection` 时自动挂上，插件卸载时 Cordis effect 自动把 10 条路由全部从 Connection 路由表注销（再请求返回官方 404）。可用配置项 `enableAdminHttpApi: false` 关闭整个 HTTP 面。
+- **宿主路由注册与生命周期**：`createDreamoraAdminRoutes(deps)` 产出 14 条 `{ path, methods: ['POST'], requestBody: 'buffered', fetch }` 路由（前缀 `ADMIN_HTTP_PATH_PREFIX = '/api/dreamora-admin'`）。`registerAdminHttpLifecycle` 用 `ctx.inject(['connection'], ...)` 软依赖官方 `ctx.connection.fetch.register`：宿主没有 `connection` 服务（如纯 `dsh-base` profile）时插件照常激活、不注册 HTTP；后续热挂载 `connection` 时自动挂上，插件卸载或配置重挂时 Cordis effect 自动把 14 条路由全部从 Connection 路由表注销（再请求返回官方 404）。可用配置项 `enableAdminHttpApi: false` 关闭整个 HTTP 面。
 - **权限与调用者身份防线**：
   1. **非 owner 一律 403**：由官方 `HostConnectionService` 的共享 `/api` 分发器在调用 handler 之前判定 `peer.principal.kind !== 'owner'` → 直接返回 403 `forbidden`，handler 0 次执行（已在真实 `HostConnectionService` 上实测 10/10 路由）。
   2. **origin 绝不来自请求体**：路由忽略请求体里的 `origin` 字段，内部一律以 `origin: undefined` 调 `ScopeResolver`/`DreamoraDataAdmin`/`readAuthorizedSource`。
@@ -234,7 +242,12 @@
   | `export-json` / `export-markdown` | `{ sessionId?, selector? }` | `{ ok:true, scope, count, content, filename }`（`.json` / `.md`） |
   | `import-preview` | `{ sessionId?, selector?, text }` | 预览冲突拆分、`sensitiveRecords` 警告计数与单次 `token` |
   | `import-confirm` | `{ sessionId?, token }` | `{ ok:true, ... }`（token 单次使用） |
+| `config-get` | `{ sessionId? }` | `{ ok:true, values（不含 openaiApiKey）, defaults, revision, writable, configFilePath, openaiApiKeyConfigured, openaiApiKeyEnvSet, liveKeys, reloadKeys, automation }` |
+| `config-update` | `{ sessionId?, patch, expectedRevision? }` | `{ ok:true, applied:'live'|'reload', message, backupPath? }`（乐观锁冲突 `CONFIG_CONFLICT`） |
+| `model-options` | `{ sessionId?, mode:'host'|'openai', provider?, baseUrl?, apiKey? }` | `{ ok:true, providers?, models, message }`（只拉模型目录，不发模型生成请求；草稿 `apiKey` 仅内存临时用且不落盘、不回显） |
+| `model-test` | `{ sessionId?, mode:'host'|'openai', provider?, model?, baseUrl?, apiKey?, reasoningEffort? }` | **仅用户手动点击触发一次极小补全（`maxTokens:32`）**；返回 `{ ok:true, provider, model, sample, usage, message }`，失败错误脱敏 |
 
+- **记忆中心「插件设置」页（`src/client/SettingsPanel.tsx` + `src/admin-config.ts`）**：记忆中心顶栏分为「记忆管理 / 插件设置」两个标签。设置页覆盖全部 28 个配置项：23 个 `.volatile()` 实时热更新（改参数立即生效、不重挂插件 fiber），5 个结构项（`databasePath`、`enableProjectScope`、`enableAdminHttpApi`、`autoExtract`、`autoRecall`）变化时写入 profile `cordis.patch.yml` 并由 Cordis Loader 自动重挂本插件 fiber（HTTP 路由随 effect 自动注销重挂）。保存通过 `ctx.get('configEditor').edit(entry, change)` 走 YAML AST 原地修改（保留其他插件注释与 `!!js` 表达式，写前 `resolveConfig` 预检、SHA-256 配置哈希乐观锁 `expectedRevision`、写前自动备份到 `%LOCALAPPDATA%\Dreamora\config-backups`）。新增 3 个配置：`openaiApiKey`（`role:'secret'` 直填密钥，优先于环境变量，任何接口不回传明文；清除传 `""` 或 `null`）、`reasoningEffort`（思考深度：预设 `none/minimal/low/medium/high/xhigh/max` 或自填 ≤32 位字母数字 `._-`，空串不发送；宿主源传入 `reasoningEffort`，OpenAI 兼容源写入请求体 `reasoning_effort`）、`openaiExtraHeaders`（多行 `Header: Value` 文本，≤16 条，禁 `Authorization`/`Content-Type`/`Host`/`Content-Length`）。设置页还提供：宿主 provider/model 列表拉取、OpenAI `/models` 目录拉取（支持保存前草稿 Key 临时拉取）、宿主/接口分开的「测试连接（调用 1 次模型）」按钮。
 - **客户端（`src/client/`）**：`export const inject = ['slots']`。在 `ctx.effect` 内经 `ctx.slots.inject('main', ...)` 注册 `{ name: 'main', key: 'dreamora', inject: () => ({}) }` 面板，经 `ctx.slots.inject('sidebar.panellist', ...)` 注册 `{ name: 'sidebar.panellist', id: 'dreamora', order: 15, label: '记忆中心' }` 导航项（内联 SVG 图标 `DreamoraIcon`），effect 清理按先导航后面板顺序调用官方 `dispose` 函数。UI 功能：范围切换按钮（工作区/项目/全局）、中文检索（substring/words）、新建、编辑（带 `revision` 乐观锁，遇 `REVISION_CONFLICT` 提示中文冲突文案并刷新列表）、删除二次确认、来源折叠查看（原话或撤权提示）、导入文件选择 → 预览冲突/敏感警告 → 确认导入、JSON/Markdown 导出 Blob 下载。样式只用 React 内联 `style` 引用 DSH 主题 CSS 变量（带 fallback 色值），不依赖 CSS loader 或外部图标库。网络请求优先走宿主 `globalThis.__DSH_TRANSPORT__?.fetch`（不存在则回退全局 `fetch`），相对 `document.baseURI` 拼 `/api/dreamora-admin/<ep>`。
 
 ## 4. 来源查阅与撤权（`readAuthorizedSource`）

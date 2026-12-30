@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
+import { SettingsPanel } from './SettingsPanel.js'
 import {
   formatTagText,
   parseTagText,
@@ -471,6 +472,7 @@ export interface MemoryCenterProps {
 
 /** Stateful container owning API calls; delegates all DOM structure to pure MemoryCenterView. */
 export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterProps): ReactElement {
+  const [panelTab, setPanelTab] = useState<'memories' | 'settings'>('memories')
   const [sessionId, setSessionId] = useState<string>('')
   const [scopes, setScopes] = useState<readonly ScopeOptionView[]>([])
   const [activeSelector, setActiveSelector] = useState<ScopeSelectorView>({ kind: 'workspace' })
@@ -725,7 +727,63 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
   }, [api, importPreview, sessionId, activeSelector, refreshList])
 
   return (
-    <MemoryCenterView
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--dsw-alias-bg-base, #ffffff)' }}>
+      <div
+        role="tablist"
+        aria-label="记忆中心功能标签"
+        style={{
+          display: 'flex',
+          gap: '4px',
+          padding: '12px 24px 0',
+          background: 'var(--dsw-alias-bg-base, #ffffff)',
+          borderBottom: '1px solid var(--dsw-alias-border-l1, #d0d7de)',
+          flexShrink: 0,
+        }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={panelTab === 'memories'}
+          data-memory-tab="memories"
+          onClick={() => setPanelTab('memories')}
+          style={{
+            cursor: 'pointer',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: panelTab === 'memories' ? '2px solid var(--dsw-alias-state-business-primary, #0969da)' : '2px solid transparent',
+            color: panelTab === 'memories' ? 'var(--dsw-alias-label-primary, #1f2328)' : 'var(--dsw-alias-label-secondary, #656d76)',
+            fontWeight: panelTab === 'memories' ? 600 : 400,
+            padding: '6px 14px 8px',
+            fontSize: '14px',
+          }}
+        >
+          记忆管理
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={panelTab === 'settings'}
+          data-memory-tab="settings"
+          onClick={() => setPanelTab('settings')}
+          style={{
+            cursor: 'pointer',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: panelTab === 'settings' ? '2px solid var(--dsw-alias-state-business-primary, #0969da)' : '2px solid transparent',
+            color: panelTab === 'settings' ? 'var(--dsw-alias-label-primary, #1f2328)' : 'var(--dsw-alias-label-secondary, #656d76)',
+            fontWeight: panelTab === 'settings' ? 600 : 400,
+            padding: '6px 14px 8px',
+            fontSize: '14px',
+          }}
+        >
+          插件设置
+        </button>
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        {panelTab === 'settings'
+          ? <SettingsPanel api={api} sessionId={sessionId} />
+          : (
+            <MemoryCenterView
       loading={loading}
       scopes={scopes}
       activeScopeKey={activeScopeKey}
@@ -773,8 +831,11 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
       onExport={handleExport}
       onPreviewImportText={handlePreviewImportText}
       onConfirmImport={handleConfirmImport}
-      onDismissImport={() => setImportPreview(null)}
-    />
+              onDismissImport={() => setImportPreview(null)}
+            />
+          )}
+      </div>
+    </div>
   )
 }
 

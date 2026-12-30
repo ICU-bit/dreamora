@@ -66,10 +66,10 @@ export interface ModelGovernorDeps {
  */
 export class ModelGovernor {
   private readonly source: BackgroundModelSource
-  private readonly rateLimitPerMinute: number
-  private readonly budgetUsd: number
-  private readonly inputPricePerMillion: number
-  private readonly outputPricePerMillion: number
+  private rateLimitPerMinute: number
+  private budgetUsd: number
+  private inputPricePerMillion: number
+  private outputPricePerMillion: number
   private readonly blockOnUnknownCost: boolean
   private readonly isAuthorized: (() => boolean) | undefined
   private readonly now: () => number
@@ -97,6 +97,27 @@ export class ModelGovernor {
     this.blockOnUnknownCost = deps.blockOnUnknownCost !== false
     this.isAuthorized = deps.isAuthorized
     this.now = deps.now ?? (() => Date.now())
+  }
+
+  /** 热更新限流与预算参数（由 `loader/volatile-update` 触发；数值均已在 config 层完成范围校验）。 */
+  updateLimits(limits: {
+    readonly rateLimitPerMinute?: number
+    readonly budgetUsd?: number
+    readonly inputPricePerMillion?: number
+    readonly outputPricePerMillion?: number
+  }): void {
+    if (limits.rateLimitPerMinute !== undefined && Number.isFinite(limits.rateLimitPerMinute) && limits.rateLimitPerMinute >= 1) {
+      this.rateLimitPerMinute = Math.floor(limits.rateLimitPerMinute)
+    }
+    if (limits.budgetUsd !== undefined && Number.isFinite(limits.budgetUsd) && limits.budgetUsd >= 0) {
+      this.budgetUsd = limits.budgetUsd
+    }
+    if (limits.inputPricePerMillion !== undefined && Number.isFinite(limits.inputPricePerMillion) && limits.inputPricePerMillion >= 0) {
+      this.inputPricePerMillion = limits.inputPricePerMillion
+    }
+    if (limits.outputPricePerMillion !== undefined && Number.isFinite(limits.outputPricePerMillion) && limits.outputPricePerMillion >= 0) {
+      this.outputPricePerMillion = limits.outputPricePerMillion
+    }
   }
 
   private pricesKnown(): boolean {

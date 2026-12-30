@@ -122,9 +122,9 @@ function createFixture(t, opts = {}) {
   return { dir, store, dataAdmin, resolver, workspaces, wsBySession, windows, deps, routes, call, putUserEvent }
 }
 
-test('HTTP route table: 10 POST-only buffered routes under /api/dreamora-admin, strict JSON object body', async (t) => {
+test('HTTP route table: 14 POST-only buffered routes under /api/dreamora-admin, strict JSON object body', async (t) => {
   const fx = createFixture(t)
-  assert.equal(fx.routes.length, 10)
+  assert.equal(fx.routes.length, 14)
   const paths = new Set()
   for (const r of fx.routes) {
     assert.ok(r.path.startsWith('/api/dreamora-admin/'))
@@ -132,7 +132,7 @@ test('HTTP route table: 10 POST-only buffered routes under /api/dreamora-admin, 
     assert.equal(r.requestBody, 'buffered')
     paths.add(r.path)
   }
-  assert.equal(paths.size, 10)
+  assert.equal(paths.size, 14)
 
   const badJson = await fx.call('list', 'not-json{', true)
   assert.equal(badJson.status, 400)
@@ -379,7 +379,7 @@ test('registerAdminHttpLifecycle: registers on connection service when available
   const fx = createFixture(t)
   dreamoraPlugin.registerAdminHttpLifecycle(fakeCtx, fx.deps)
   assert.deepEqual(injectedNames, ['connection'])
-  assert.equal(registered.length, 10)
+  assert.equal(registered.length, 14)
 
   // Missing get / missing connection / broken fetch object: never throws.
   dreamoraPlugin.registerAdminHttpLifecycle(/** @type {any} */ ({

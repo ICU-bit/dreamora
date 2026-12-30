@@ -26,6 +26,8 @@ export interface ModelCompletionRequest {
   readonly maxTokens: number
   readonly timeoutMs: number
   readonly signal?: AbortSignal
+  /** 可选思考深度（如 low/medium/high）；空或 undefined 时不发送该参数。 */
+  readonly reasoningEffort?: string
 }
 
 export interface BackgroundModelSource {
@@ -102,6 +104,8 @@ export function createHostModelSource(deps: {
   getLlm: () => HostLlmRuntimeLike | undefined
   provider: string
   model: string
+  /** 实时路由读取器（配置热更新时返回最新 hostProvider/hostModel）。 */
+  getRoute?: () => { readonly provider: string; readonly model: string }
   resolveFallbackRoute?: () => HostRoute | undefined
 }): BackgroundModelSource {
   return {
@@ -111,21 +115,25 @@ export function createHostModelSource(deps: {
       if (llm === undefined) {
         throw new ModelSourceError('MODEL_UNAVAILABLE', 'Host llm service is not mounted in this profile.')
       }
-      const explicitProvider = deps.provider.trim()
-      const explicitModel = deps.model.trim()
+      const liveRoute = deps.getRoute?.()
+      const explicitProvider = (liveRoute?.provider ?? deps.provider).trim()
+      const explicitModel = (liveRoute?.model ?? deps.model).trim()
       const fallback = explicitProvider === '' || explicitModel === '' ? deps.resolveFallbackRoute?.() : undefined
       const provider = explicitProvider !== '' ? explicitProvider : fallback?.provider
       const model = explicitModel !== '' ? explicitModel : fallback?.model
       if (provider === undefined || model === undefined || provider.length === 0 || model.length === 0) {
         throw new ModelSourceError('MODEL_ROUTE_UNAVAILABLE', 'No host provider/model route configured and no active session model available.')
       }
+      const effort = (request.reasoningEffort ?? '').trim()
+      type EffortId = NonNullable<LlmCallConfig['reasoningEffort']>
+      const effortField: { reasoningEffort?: EffortId } = effort !== '' ? { reasoningEffort: effort as EffortId } : {}
 
       const { signal, cleanup } = combineSignal(request.signal, request.timeoutMs)
       try {
         signal.throwIfAborted()
         let call: { config: LlmCallConfig; stream(options: GenerateOptions): AsyncIterable<StreamChunk> }
         try {
-          call = await llm.prepareCall({ provider, model, maxTokens: request.maxTokens }, signal)
+          call = await llm.prepareCall({ provider, model, maxTokens: request.maxTokens, ...effortField }, signal)
         } catch (error) {
           if (signal.aborted) throw error
           throw new ModelSourceError('MODEL_PROVIDER_ERROR', `Host model call preparation failed for ${provider}/${model}.`, { cause: error })
@@ -140,6 +148,7 @@ export function createHostModelSource(deps: {
         ]
         const options: GenerateOptions = {
           ...call.config,
+          ...effortField,
           provider,
           model,
           messages,
@@ -285,32 +294,108 @@ export function parseOpenAiChatResponseBody(bodyText: string, contentType: strin
   return { text, usage }
 }
 
+/** OpenAI 兼容接口的实时连接参数（设置页修改后下一帧后台请求即可读取）。 */
+export interface OpenAiConnectionOptions {
+  readonly baseUrl: string
+  readonly model: string
+  readonly apiKeyEnv?: string
+  readonly apiKey?: string
+  readonly extraHeaders?: Readonly<Record<string, string>>
+}
+
+/** 根据 chat completions URL 推导对应的 `/models` 目录查询 URL（保持相同 origin 与基础路径）。 */
+export function resolveOpenAiModelsUrl(baseUrl: string): string {
+  const chatUrl = resolveOpenAiChatCompletionsUrl(baseUrl)
+  const url = new URL(chatUrl)
+  url.pathname = url.pathname.replace(/\/chat\/completions$/u, '/models')
+  return url.toString()
+}
+
+function buildAuthHeaders(opts: { apiKey?: string; apiKeyEnv?: string; extraHeaders?: Readonly<Record<string, string>> }, chatUrl: string, allowLoopbackNoAuth?: boolean): Record<string, string> {
+  const headers: Record<string, string> = { ...opts.extraHeaders, 'content-type': 'application/json' }
+  const apiKeyEnv = (opts.apiKeyEnv ?? 'OPENAI_API_KEY').trim() || 'OPENAI_API_KEY'
+  const directKey = (opts.apiKey ?? '').trim()
+  const key = directKey !== '' ? directKey : (process.env[apiKeyEnv]?.trim() ?? '')
+  const isLoopback = LOOPBACK_HOSTS.has(new URL(chatUrl).hostname)
+  if (key !== '') {
+    headers.authorization = `Bearer ${key}`
+  } else if (!(isLoopback && allowLoopbackNoAuth === true)) {
+    throw new ModelSourceError('MODEL_CREDENTIAL_MISSING', `API key is not set (fill API Key in settings or set environment variable ${apiKeyEnv}).`)
+  }
+  return headers
+}
+
+/** 拉取 OpenAI 兼容接口的模型目录（GET /models，不发起任何模型生成请求、不计 token）。 */
+export async function listOpenAiCompatibleModels(opts: OpenAiConnectionOptions & {
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+}): Promise<{ models: string[]; endpoint: string }> {
+  const modelsUrl = resolveOpenAiModelsUrl(opts.baseUrl)
+  const headers = buildAuthHeaders(opts, modelsUrl, true)
+  headers.accept = 'application/json'
+  const timeoutMs = Math.max(2000, Math.min(opts.timeoutMs ?? 10000, 30_000))
+  try {
+    const res = await (opts.fetchImpl ?? globalThis.fetch)(modelsUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (res.status < 200 || res.status >= 300) {
+      try { await res.body?.cancel() } catch { /* ignore */ }
+      throw new ModelSourceError(classifyHttpStatus(res.status), `Models endpoint returned HTTP ${res.status}.`)
+    }
+    const json = (await res.json()) as unknown
+    const rawList: unknown[] = Array.isArray(json)
+      ? json
+      : json !== null && typeof json === 'object' && Array.isArray((json as { data?: unknown }).data)
+        ? (json as { data: unknown[] }).data
+        : json !== null && typeof json === 'object' && Array.isArray((json as { models?: unknown }).models)
+          ? (json as { models: unknown[] }).models
+          : []
+    const ids = new Set<string>()
+    for (const item of rawList.slice(0, 2000)) {
+      if (typeof item === 'string' && item.trim() !== '') ids.add(item.trim())
+      else if (item !== null && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string' && (item as { id: string }).id.trim() !== '') {
+        ids.add((item as { id: string }).id.trim())
+      }
+    }
+    return { models: [...ids].sort((a, b) => a.localeCompare(b)), endpoint: modelsUrl }
+  } catch (error) {
+    if (error instanceof ModelSourceError) throw error
+    const timedOut = error instanceof Error && error.name === 'TimeoutError'
+    throw new ModelSourceError(timedOut ? 'MODEL_TIMEOUT' : 'MODEL_PROVIDER_ERROR', timedOut ? 'Models request timed out.' : 'Models network request failed.', { cause: error })
+  }
+}
+
 /** Independently configured OpenAI-compatible HTTP endpoint (e.g. local Ollama/LM Studio or any https provider). */
 export function createOpenAiCompatibleModelSource(deps: {
   baseUrl: string
   model: string
   apiKeyEnv?: string
+  apiKey?: string
+  extraHeaders?: Readonly<Record<string, string>>
   allowLoopbackNoAuth?: boolean
+  /** 实时读取连接参数（热更新接口地址/模型/Key/附加请求头）。 */
+  getConnection?: () => OpenAiConnectionOptions
   /** Injected fetch for hermetic tests; defaults to globalThis.fetch. */
   fetchImpl?: typeof fetch
 }): BackgroundModelSource {
-  const chatUrl = resolveOpenAiChatCompletionsUrl(deps.baseUrl)
-  const model = deps.model.trim()
-  if (model === '') throw new ModelSourceError('MODEL_CONFIG_INVALID', 'openaiModel must be non-empty for the openai model source.')
-  const apiKeyEnv = (deps.apiKeyEnv ?? 'OPENAI_API_KEY').trim() || 'OPENAI_API_KEY'
-  const isLoopback = LOOPBACK_HOSTS.has(new URL(chatUrl).hostname)
+  // 启动时先做一次 URL 合法性校验（fail closed）；运行期 getConnection 可能每次返回新地址，complete 内也会复核。
+  resolveOpenAiChatCompletionsUrl(deps.baseUrl)
+  if (deps.getConnection === undefined && deps.model.trim() === '') {
+    throw new ModelSourceError('MODEL_CONFIG_INVALID', 'openaiModel must be non-empty for the openai model source.')
+  }
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
 
   return {
     kind: 'openai',
     async complete(request: ModelCompletionRequest): Promise<ModelCompletionResult> {
-      const key = process.env[apiKeyEnv]?.trim() ?? ''
-      const headers: Record<string, string> = { 'content-type': 'application/json' }
-      if (key !== '') {
-        headers.authorization = `Bearer ${key}`
-      } else if (!(isLoopback && deps.allowLoopbackNoAuth === true)) {
-        throw new ModelSourceError('MODEL_CREDENTIAL_MISSING', `Environment variable ${apiKeyEnv} is not set (required for ${isLoopback ? 'non-allowlisted loopback' : 'remote'} OpenAI-compatible endpoint).`)
-      }
+      const conn: OpenAiConnectionOptions = deps.getConnection?.() ?? deps
+      const chatUrl = resolveOpenAiChatCompletionsUrl(conn.baseUrl)
+      const model = conn.model.trim()
+      if (model === '') throw new ModelSourceError('MODEL_CONFIG_INVALID', 'openaiModel must be non-empty for the openai model source.')
+      const headers = buildAuthHeaders(conn, chatUrl, deps.allowLoopbackNoAuth)
+      const effort = (request.reasoningEffort ?? '').trim()
 
       const { signal, cleanup } = combineSignal(request.signal, request.timeoutMs)
       try {
@@ -326,6 +411,7 @@ export function createOpenAiCompatibleModelSource(deps: {
             ],
             max_tokens: request.maxTokens,
             temperature: 0,
+            ...(effort !== '' ? { reasoning_effort: effort } : {}),
             stream: true,
             stream_options: { include_usage: true },
           }),
