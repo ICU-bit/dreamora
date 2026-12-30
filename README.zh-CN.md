@@ -146,8 +146,8 @@ dsh plugin --profile <profile名> add /绝对路径/dreamora-dsh-plugin-0.0.0-de
 
 | 验证层 | 命令 | DSH `0.4.0-rc.2` 实测结果 |
 | --- | --- | --- |
-| 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；打包后宿主 `dist/index.js` 约 219 KB、客户端 `dist/client.js` 约 282 KB |
-| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **89/89 全过**（15 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
+| 类型检查与构建 | `pnpm run typecheck` / `pnpm run build` | 5 步 `tsc`（含严格模式、`checkJs`、客户端）全过；打包后宿主 `dist/index.js` 约 219 KB、客户端 `dist/client.js` 约 285 KB |
+| 单元与宿主集成测试 | `pnpm test` | Core **34 过 / 1 POSIX 跳过 / 0 失败**；适配器 **91/91 全过**（15 个测试文件，直接测打包后的 `dist/index.js` 与 `dist/client.js`，全部离线 0 外网调用） |
 | 真实 DSH 组合根冒烟 | `pnpm run smoke:dsh` | **5/5 场景**（`ws` 43 项、`bare` 12、`ws-reboot` 10、`install` 9、`web` 20）全过；官方 `runPluginCommand` 离线装卸；外网尝试 0 |
 | 完整浏览器真人鼠标 E2E | `pnpm run smoke:web-browser` | 完整 `dsh-web-app` + 无头 Edge **19/19 项**全过（跳过模型引导、增改查/搜索/来源/导入导出/版本冲突/二次删除、WS 101），`realHomeDiffs=0` |
 | alpha.2 离线真实循环冒烟 | `pnpm run smoke:alpha2` | 真实 `dsh-agent-loop` + 内存假模型：召回进入模型实际 `options.messages`、后台抽取带来源 locator 落库、外网 TCP 连接 0 |

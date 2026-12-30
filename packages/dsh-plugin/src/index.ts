@@ -436,6 +436,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
             for (const agent of ctx.get('agents')?.list() ?? []) {
               if (String(agent.session.id) === sessionId) return agent.session.header.origin === undefined
             }
+            // 持久化但未加载为 live session/agent 的历史会话：workspaceRegistry 只把正式主会话计入
+            // workspace.sessionIds（子代理会话归入子代理树，不占工作区成员名额），据此同步认定其可解析工作区。
+            if (sessionId !== '' && sessionId.length <= 128 && workspaces.resolveBySession(sessionId) !== undefined) {
+              return true
+            }
             return false
           } catch {
             return false

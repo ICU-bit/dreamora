@@ -151,7 +151,7 @@ export function OverviewPanel({ api, sessionId, active, onJumpSettings, onJumpTa
       const sid = sessionId !== '' ? { sessionId } : {}
       const [cfgRes, ovRes] = await Promise.all([
         api.getConfig !== undefined ? api.getConfig(sid) : Promise.resolve(null),
-        api.overview(),
+        api.overview(sessionId !== '' ? sessionId : undefined),
       ])
       if (!mountedRef.current) return
       if (ovRes.ok) setOv(ovRes)

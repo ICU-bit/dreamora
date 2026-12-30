@@ -145,8 +145,8 @@ All commands below run against **isolated temporary directories** and assert zer
 
 | Layer | Command | Result on DSH `0.4.0-rc.2` |
 | --- | --- | --- |
-| Type check & build | `pnpm run typecheck` / `pnpm run build` | 5 `tsc` steps pass (strict + `checkJs` + client); bundled host `dist/index.js` ~219 KB, client `dist/client.js` ~282 KB |
-| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **89/89 pass** (15 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
+| Type check & build | `pnpm run typecheck` / `pnpm run build` | 5 `tsc` steps pass (strict + `checkJs` + client); bundled host `dist/index.js` ~219 KB, client `dist/client.js` ~285 KB |
+| Unit & host integration tests | `pnpm test` | Core **34 pass / 1 POSIX skip / 0 fail**; adapter **91/91 pass** (15 files, testing bundled `dist/index.js` & `dist/client.js`, 0 network calls) |
 | Real DSH composition root smoke | `pnpm run smoke:dsh` | **5/5 scenarios** (`ws` 43 checks, `bare` 12, `ws-reboot` 10, `install` 9, `web` 20); official `runPluginCommand` offline install/remove; 0 egress |
 | Full browser E2E (real mouse clicks) | `pnpm run smoke:web-browser` | Full `dsh-web-app` + headless Edge **19/19 checks**, onboarding skip, CRUD/search/source/import/export/conflict/delete, WS 101, `realHomeDiffs=0` |
 | Alpha.2 offline real-loop smoke | `pnpm run smoke:alpha2` | Real `dsh-agent-loop` + fake `LlmAdapter`: recall present in model `options.messages`, background extract persisted with locator, 0 external TCP |

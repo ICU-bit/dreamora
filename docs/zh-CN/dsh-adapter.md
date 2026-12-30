@@ -2,7 +2,7 @@
 
 [中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **89/89 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
+**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **91/91 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
 
 `packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 
@@ -148,7 +148,7 @@
 
 [中文开发设计](development.md) · [English](development.md) · [English adapter doc](../en/dsh-adapter.md) · [中文主页](../../README.zh-CN.md)
 
-**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **89/89 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
+**最新状态（2026-12-30）：** alpha.1 与 alpha.2 已通过隔离合成测试、完整 `dsh-web-app` 真实浏览器 E2E、`deepseek-flash` 真实付费模型验收，并**已装进本机真实 DSH Desktop `0.4.0-rc.2` `desktop` profile**（官方 `runPluginCommand` 安装，与 28 个原有激活 bundle 共存，CDP 端到端验收通过）。「记忆中心」已升级为 **v5 毛玻璃三标签 UI**（`运行状态` 实时仪表盘 + 可勾选精细化监控、`记忆管理`、`插件设置` 覆盖全部 28 个配置项并支持即改即生效/手动保存），管理 HTTP 路由为 **14 条 owner-only POST**，适配器测试 **91/91 全过（15 个测试文件）**。尚未打 Tag Release、npm 包或插件市场收录。*（下方历史段落保留早期 alpha.1/alpha.2 快照细节，若计数或「未装真实 profile」表述冲突，以本状态块与仓库最新 README 为准。）*
 
 `packages/dsh-plugin` 是私有开发包 `@dreamora/dsh-plugin`（`0.0.0-development`），把独立 Core（`@dreamora/core`）接到 DSH 宿主机制上。包声明 `engines.dsh: ">=0.4.0-rc.1 <0.5.0"`，包含 `cordis.patch.yml`（插入 `id: dreamora`、`name: '@dreamora/dsh-plugin'`），导出 `name = 'dreamora'`、硬依赖 `inject = ['tools']`、`Config` 与 `apply`。`workspaceRegistry` 和 `sessionQuery` 不进硬 `inject`：官方 `dsh-base` 提供 `tools` 与 `sessionQuery`，而 `workspaceRegistry` 只在 `dsh-web-app` / `dsh-sdk-app` 中挂载；插件在运行时经 `ctx.get('workspaceRegistry')` / `ctx.get('sessionQuery')` 动态获取二者，缺失时 fail-closed（不阻塞插件激活），后续热挂载后立即可用。
 

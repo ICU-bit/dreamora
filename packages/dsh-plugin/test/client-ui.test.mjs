@@ -250,3 +250,25 @@ test('MemoryCenterView SSR: renders list/tags/sources/edit/delete/preview/sensit
   const iconHtml = renderToStaticMarkup(React.createElement(mod.DreamoraIcon, { size: 20 }))
   assert.ok(iconHtml.startsWith('<svg') && iconHtml.includes('width="20"'))
 })
+
+test('client workspace follow: readHostSelectedSessionId and Panel bridge to MemoryCenter props', () => {
+  const { exports: mod } = loadClientModule()
+  assert.equal(typeof mod.readHostSelectedSessionId, 'function')
+  assert.equal(typeof mod.createPanelComponent, 'function')
+
+  const okCtx = { get: (/** @type {string} */ name) => (name === 'uiWorkspace' ? { selection: { getSnapshot: () => ({ sessionId: 's-current-1' }) } } : undefined) }
+  assert.equal(mod.readHostSelectedSessionId(okCtx), 's-current-1')
+  const emptyCtx = { get: () => ({ selection: { getSnapshot: () => ({}) } }) }
+  assert.equal(mod.readHostSelectedSessionId(emptyCtx), '')
+  const throwCtx = { get: () => { throw new Error('service not ready') } }
+  assert.equal(mod.readHostSelectedSessionId(throwCtx), '')
+
+  const api = {
+    overview: async () => ({ ok: false, code: 'OFFLINE', message: 'not called in SSR' }),
+    list: async () => ({ ok: false, code: 'OFFLINE', message: 'not called in SSR' }),
+  }
+  const Panel = mod.createPanelComponent(okCtx, api)
+  assert.equal(typeof Panel, 'function')
+  const html = renderToStaticMarkup(React.createElement(Panel))
+  assert.ok(html.includes('dm-root'))
+})

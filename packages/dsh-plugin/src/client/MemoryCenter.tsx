@@ -470,10 +470,12 @@ function failMessage(res: ApiFailureView): string {
 export interface MemoryCenterProps {
   readonly api: ApiClient
   readonly download?: (filename: string, content: string, mime: string) => void
+  /** Host-selected session id from uiWorkspace.selection; updates when user switches sidebar sessions/workspaces. */
+  readonly selectedSessionId?: string
 }
 
 /** Stateful container owning API calls; delegates memory list structure to pure MemoryCenterView. */
-export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterProps): ReactElement {
+export function MemoryCenter({ api, download = defaultDownload, selectedSessionId = '' }: MemoryCenterProps): ReactElement {
   const [panelTab, setPanelTab] = useState<'overview' | 'memories' | 'settings'>('overview')
   const [theme, setTheme] = useState<'dark' | 'light'>(() => detectHostTheme())
   const [settingsSearch, setSettingsSearch] = useState('')
@@ -502,8 +504,18 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
   const [banner, setBanner] = useState<BannerState | null>(null)
   const [importPreview, setImportPreview] = useState<ImportPreviewResultView | null>(null)
 
-  const refreshList = useCallback(
-    async (sid: string, selector: ScopeSelectorView, q = query, mode = searchMode) => {
+  const activeSelectorRef = useRef(activeSelector)
+  activeSelectorRef.current = activeSelector
+  const queryRef = useRef(query)
+  queryRef.current = query
+  const searchModeRef = useRef(searchMode)
+  searchModeRef.current = searchMode
+  const listSeqRef = useRef(0)
+  const overviewSeqRef = useRef(0)
+
+  const fetchList = useCallback(
+    async (sid: string, selector: ScopeSelectorView, q: string, mode: 'substring' | 'words') => {
+      const seq = ++listSeqRef.current
       const res = await api.list({
         ...(sid !== '' ? { sessionId: sid } : {}),
         selector,
@@ -511,21 +523,31 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
         mode,
         limit: 100,
       })
+      if (seq !== listSeqRef.current) return
       if (res.ok) {
         setMemories(res.memories)
       } else {
         setBanner({ kind: 'error', text: failMessage(res) })
       }
     },
-    [api, query, searchMode],
+    [api],
   )
 
-  useEffect(() => {
-    let alive = true
-    void (async () => {
+  const refreshList = useCallback(
+    async (sid: string, selector: ScopeSelectorView, q = query, mode = searchMode) => {
+      await fetchList(sid, selector, q, mode)
+    },
+    [fetchList, query, searchMode],
+  )
+
+  // 重新拉 overview 解析当前会话的工作区，并按 scope 语义刷新列表（带序号保护，快速切换不串台）。
+  const syncOverview = useCallback(
+    async (preferredSessionId: string) => {
+      const seq = ++overviewSeqRef.current
+      listSeqRef.current += 1
       setLoading(true)
-      const ov = await api.overview()
-      if (!alive) return
+      const ov = await api.overview(preferredSessionId !== '' ? preferredSessionId : undefined)
+      if (seq !== overviewSeqRef.current) return
       if (!ov.ok) {
         setBanner({ kind: 'error', text: failMessage(ov) })
         setLoading(false)
@@ -534,20 +556,40 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
       setSessionId(ov.sessionId)
       setScopes(ov.scopes)
       setWorkspaceDir(ov.workspaceDir)
-      const first = ov.scopes[0]
-      if (first !== undefined) {
-        setActiveSelector(first.selector)
-        setActiveScopeKey(scopeKeyOf(first))
-        await refreshList(ov.sessionId, first.selector, '', searchMode)
+
+      const curSel = activeSelectorRef.current
+      const wsOpt = ov.scopes.find((s) => s.kind === 'workspace')
+      const globalOpt = ov.scopes.find((s) => s.kind === 'global')
+      let nextOpt: (typeof ov.scopes)[number] | undefined
+      if (curSel.kind === 'global' && globalOpt !== undefined) {
+        // 用户主动停留在跨项目全局范围时保持全局，不强行切走。
+        nextOpt = globalOpt
+      } else if (curSel.kind === 'project') {
+        // 同一项目内切换会话保留项目范围；跨工作区切换回退到目标当前工作区，避免 REPO_OUTSIDE_WORKSPACE。
+        nextOpt = ov.scopes.find((s) => s.kind === 'project' && s.selector.repoDir === curSel.repoDir) ?? wsOpt ?? globalOpt
+      } else {
+        nextOpt = wsOpt ?? globalOpt ?? ov.scopes[0]
       }
-      if (alive) setLoading(false)
-    })()
-    return () => {
-      alive = false
-    }
-    // Run once on mount per injected API client; explicit scope/search actions refresh afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api])
+      if (nextOpt !== undefined) {
+        setActiveSelector(nextOpt.selector)
+        setActiveScopeKey(scopeKeyOf(nextOpt))
+        setEditingId(null)
+        setExpandedSourcesId(null)
+        setConfirmingDeleteId(null)
+        setImportPreview(null)
+        await fetchList(ov.sessionId, nextOpt.selector, queryRef.current, searchModeRef.current)
+      } else {
+        setMemories([])
+      }
+      if (seq === overviewSeqRef.current) setLoading(false)
+    },
+    [api, fetchList],
+  )
+
+  // 挂载时初始化一次；之后宿主当前选中会话变化（或 selectedSessionId 变化）时自动跟随。
+  useEffect(() => {
+    void syncOverview(selectedSessionId)
+  }, [selectedSessionId, syncOverview])
 
   const handleSelectScope = useCallback(
     (key: string) => {
@@ -890,7 +932,7 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
             onSearch={handleSearch}
             onClearQuery={handleClearQuery}
             onRefresh={() => {
-              void refreshList(sessionId, activeSelector)
+              void syncOverview(selectedSessionId)
             }}
             onNewBodyChange={setNewBody}
             onNewTagsChange={setNewTags}

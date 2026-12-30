@@ -88,7 +88,7 @@ async function waitFor(cond, label) {
  * Creates a full synthetic host with real Cordis Context, ToolsService, native root registry and Dreamora plugin.
  * @param {import('node:test').TestContext} t
  * @param {Record<string, unknown>} [pluginConfig]
- * @param {{ withoutWorkspaceRegistry?: boolean, withoutSessionQuery?: boolean }} [hostOpts]
+ * @param {{ withoutWorkspaceRegistry?: boolean, withoutSessionQuery?: boolean, beforePluginLoad?: (rootCtx: Context) => void }} [hostOpts]
  */
 async function createHost(t, pluginConfig = {}, hostOpts = {}) {
   const rootDir = mkdtempSync(join(tmpdir(), "dreamora-host-"));
@@ -151,6 +151,7 @@ async function createHost(t, pluginConfig = {}, hostOpts = {}) {
 
   rootCtx.plugin(ToolsService);
   rootCtx.plugin({ name: nativeToolRegistry.name, inject: nativeToolRegistry.inject, apply: nativeToolRegistry.apply });
+  if (typeof hostOpts.beforePluginLoad === "function") hostOpts.beforePluginLoad(rootCtx);
   rootCtx.plugin(
     { name: dreamoraPlugin.name, inject: dreamoraPlugin.inject, Config: dreamoraPlugin.Config, apply: dreamoraPlugin.apply },
     { databasePath: dbFile, ...pluginConfig },
@@ -543,4 +544,62 @@ test("host integration: missing optional services activate cleanly, fail closed,
   }));
   assert.equal(srcOk.ok, true, JSON.stringify(srcOk));
   assert.equal(srcOk.text, "用户原话：热挂载来源验证");
+});
+
+test("admin HTTP: non-live persisted main session resolves its own workspace scope without falling back", async (t) => {
+  /** @type {Array<{ path: string, fetch: (req: Request) => Promise<Response> }>} */
+  const routes = [];
+  /** @type {unknown[]} */
+  const liveAgents = [];
+  const h = await createHost(t, { enableAdminHttpApi: true }, {
+    beforePluginLoad: (rootCtx) => {
+      rootCtx.provide("connection", {
+        fetch: {
+          register: (/** @type {{ path: string, fetch: (req: Request) => Promise<Response> }} */ r) => {
+            routes.push(r);
+            return () => {};
+          },
+        },
+      });
+      rootCtx.provide("agents", { list: () => liveAgents });
+    },
+  });
+  const live = h.addAgent("live-main-ws1", "ws-1");
+  liveAgents.push(live.agent);
+  // 持久化存在、正式归属 ws-2，但当前未加载为 live agent / session（模拟侧栏刚切到的历史会话）。
+  h.wsBySession.set("persisted-ws2", { id: "ws-2", defaultEnvironmentId: "env-2" });
+
+  const byName = new Map(routes.map((r) => [r.path.slice(`${dreamoraPlugin.ADMIN_HTTP_PATH_PREFIX}/`.length), r]));
+  /**
+   * @param {string} ep
+   * @param {Record<string, unknown>} body
+   */
+  const call = async (ep, body) => {
+    const route = byName.get(ep);
+    assert.ok(route !== undefined, `route ${ep} registered`);
+    const res = await route.fetch(new Request(`http://127.0.0.1${route.path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    return /** @type {Record<string, any>} */ (await res.json());
+  };
+
+  const ov = await call("overview", { sessionId: "persisted-ws2" });
+  assert.equal(ov.ok, true, JSON.stringify(ov));
+  assert.equal(ov.sessionId, "persisted-ws2");
+  assert.equal(ov.workspaceDir, h.ws2Dir);
+
+  const created = await call("create", { sessionId: "persisted-ws2", selector: { kind: "workspace" }, body: "ws2 未存活会话写入验证", tags: ["跟随"] });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const listed = await call("list", { sessionId: "persisted-ws2", selector: { kind: "workspace" } });
+  assert.equal(listed.ok, true);
+  assert.equal(listed.count, 1);
+  assert.equal(listed.memories[0].body, "ws2 未存活会话写入验证");
+
+  // 不属于任何工作区的未知/伪造 sessionId 仍走原有回退，不冒充该会话。
+  const fallback = await call("overview", { sessionId: "unknown-not-member" });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.sessionId, "live-main-ws1");
+  assert.equal(fallback.workspaceDir, h.ws1Dir);
 });

@@ -1,6 +1,24 @@
-# Dreamora · 开发交接｜2026-12-30（记忆中心 v5 玻璃拟态仪表盘已落地并在 Desktop 真机验收通过，已提交并推送远端）
+# Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
+
+## -4. 最新批次（2026-12-30 晚·记忆管理工作区不随切换更新修复，Desktop 真机验收通过；用户已授权推送）
+
+- **现象与根因（双根因）**：用户截图反馈「记忆管理」页停在 `C:\Users\nomore\Documents\deepseek-harness\default-workspace`（0 条），「刷新列表」无效、不随侧栏切换工作区自动更新。
+  - **前端**：`dsh-client-ui-layout` 的 `main` 槽位为 `scope: 'root'`（官方注释明确 `The reserved conversation key hosts the Conversation; other keys receive no Session binding.`），我们的 `Panel` 原本忽略 slot props 且不接收 sessionId；`MemoryCenter` 只在挂载时 `api.overview()` 一次并缓存 `sessionId`，点「刷新列表」也只调 `refreshList(sessionId, activeSelector)`。实测打开记忆中心时 URL 不变且侧栏会话行 `aria-selected` 会被清掉；点击侧栏会话行会卸载 `.dm-root`（切回记忆中心重新挂载）。
+  - **后端**：`src/index.ts` 的 `isMainSession` 只查 `ctx.get('sessions').get()`（live 内存 session）与 `ctx.get('agents').list()`（live agent），持久化存在但尚未实例化为 live 的历史会话（实测「徐一鸣」的 `session-9bc5a180-...`）传入 `overview`/`list` 会被拒绝并**静默回退**到 `listMainSessionIds()[0]` 的其他会话。
+- **修复实现（保持既有安全契约与 14 条路由不变）**：
+  - `src/client/index.ts`：新增导出 `readHostSelectedSessionId(ctx)` 与 `createPanelComponent(ctx, api)`。`Panel`（`DreamoraPanel`）订阅宿主官方 `ctx.get('uiWorkspace').selection`（`getSnapshot().sessionId`；实测 `subscribe(listener)` 回调 0 参数、需自行 `getSnapshot()`，返回 `unsubscribe` 函数），外加 2 秒低频兜底对齐（服务晚挂载/漏帧兜底，字符串 state 未变不重渲染）并在卸载时清理；把 `selectedSessionId` 作为**可选 prop**传给 `MemoryCenter`（默认 `''`，兼容全部 SSR 单测）。零新增运行时 import（client bundle external 仍仅 `react` 与 `react/jsx-runtime`）。
+  - `src/client/MemoryCenter.tsx`：`refreshList` 拆出带 `listSeqRef` 序号保护的 `fetchList`；新增 `syncOverview(preferredSessionId)`（`overviewSeqRef` 防竞态），在挂载及 `selectedSessionId` 变化时重新调 `api.overview(sessionId)`、更新 `sessionId/scopes/workspaceDir`，并智能保持 scope：用户停在 `global` 保持全局；`project` 且新工作区仍有同 `repoDir` 的 project scope 则保留，跨工作区切回 `{kind:'workspace'}`（无 workspace scope 时退 `global`），避免 `REPO_OUTSIDE_WORKSPACE`。「刷新列表」按钮改为调用 `syncOverview(selectedSessionId)` 重新解析工作区再拉列表。
+  - `src/client/OverviewPanel.tsx`：`loadAll` 里 `api.overview(sessionId !== '' ? sessionId : undefined)`（其 `loadAll`/`useEffect` 原本已依赖 `sessionId`，现在 `sessionId` 更新会自动重拉运行状态页 overview）。
+  - `src/index.ts` `isMainSession`：在原有 live `sessions.get` / `agents.list()` 检查之后，增加同步兜底 `sessionId !== '' && sessionId.length <= 128 && workspaces.resolveBySession(sessionId) !== undefined`（`workspaceRegistry.resolveBySession` 无持久化读取的内存查询，只把正式主会话计入 `workspace.sessionIds`，子代理不在其中）。**`http-api.ts` 的 `resolveHttpCallerSession` 回退语义未改**（`http-api.test.mjs` 要求 `sub-1` 非主会话回退到真实主会话 `caller-1`）。
+- **测试与真机验收**：
+  - 新增 2 个离线测试：`test/host-integration.test.mjs`（`createHost` 新增 `hostOpts.beforePluginLoad` 钩子，测试里提供假 `connection.fetch.register` 捕获插件真实注册的 14 条 admin 路由和假 `agents` 列表；验证未实例化为 live agent 但写入 `wsBySession` 的 `persisted-ws2` 能 `overview/create/list` 在自己的 `ws2Dir` 工作区且不回退到 `live-main-ws1`，未知非成员 ID 仍回退到 live 主会话）与 `test/client-ui.test.mjs`（`readHostSelectedSessionId` 三种场景 + `createPanelComponent` SSR 渲染）。注意 `client-ui.test.mjs` 的 VM sandbox 只注入 `setTimeout/clearTimeout`（无 `setInterval`），但 `useEffect` 在 `renderToStaticMarkup` 下不执行，所以安全。
+  - 三套 `tsc` 0 错误，`tsdown` + `tsdown.client.config.mjs` 构建通过（`dist/index.js` 218.81 kB、`dist/client.js` 284.97 kB），`node --test` **91/91 全过（15 个测试文件，0 外网）**。
+  - 打包 `settings-v5d`（`pnpm pack` 后已 `git checkout -- pnpm-lock.yaml` 还原），官方 `runPluginCommand` 安装脚本 `settings-v5d\upgrade-v5d.mjs` exit 0，Desktop profile `package.json` 依赖已指向 `settings-v5d` tgz，`cordis.patch.yml` `- id:` 恒为 31。
+  - CDP 真机验收脚本 `settings-v5d\verify-v5d-full.mjs` 全 PASS（`ALL PASS: true`）：切「临时」会话 → 记忆管理 `F:\临时`；切「徐一鸣」历史会话 → `C:\Users\nomore\Downloads\临时\徐一鸣`、项目范围 **6 条酒店项目记忆**正常显示、无 `SCOPE_UNAVAILABLE`；从徐一鸣项目范围切到 Downloads 会话 → 自动回退 workspace scope 到 `C:\Users\nomore\Downloads` 无报错；手动点「刷新列表」正常刷新。截图在 `settings-v5d\shots\v5d-verify-*.png`，验收后已通过 CDP `Browser.close` 并正常无调试端口模式重启 Desktop。
+- **重要事实澄清（避免后人误判）**：之前口头认为 `memory.sqlite` 里 4 条测试暗号记忆（蓝鲸 7391、玄武 5567、朱雀 8842、白泽 9999）仍在「临时」工作区存活；本次只读打开 SQLite 核实，它们 **`is_deleted` 已为 1**（用户自己在测试删除功能时删掉了），所以「临时」workspace scope 显示 0 条是真实正确的。库里当前 **6 条 `is_deleted=0` 的存活记忆全部是 `project` scope（`scope_id=04d508ae-8b16-4b6d-b8ef-a1606737b009`，归属「徐一鸣」工作区）**。
+- **文档与推送**：`README.md`、`README.zh-CN.md` 测试计数与客户端体积更新为 **91/91**、约 **285 KB**；`docs/en/dsh-adapter.md`、`docs/zh-CN/dsh-adapter.md` 顶部最新状态块同步 **91/91**（两处/文件 `replace_all`）；`CHANGELOG.md` Unreleased 顶部新增本批条目；用户已明确回复「推送」授权本批 commit + push（提交哈希以 `git log -1` 与 GitHub `refs/heads/main` 核对为准）。
 
 ## -3. 最新批次（2026-12-30 晚·GitHub 仓库主页与 About 同步焕新，用户要求「同步更新GitHub主页面所有内容」）
 
