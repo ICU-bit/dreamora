@@ -37,13 +37,7 @@ export function apply(ctx: Context): void {
 
 export { createApiClient, parseTagText, formatTagText } from './api'
 export { MemoryCenter, MemoryCenterView, DreamoraIcon } from './MemoryCenter'
-export {
-  SettingsPanel,
-  SettingsFormView,
-  buildConfigPatch,
-  draftFromValues,
-  countDirtyFields,
-  parseLines,
-  EDITABLE_FIELD_KEYS,
-} from './SettingsPanel'
+export { SettingsPanel, SettingsFormView, buildConfigPatch, draftFromValues, countDirtyFields, parseLines, EDITABLE_FIELD_KEYS } from './SettingsPanel'
+export { OverviewPanel } from './OverviewPanel'
+export { DREAMORA_CSS } from './dm-theme'
 export type { ApiClient, ScopeSelectorView } from './api'

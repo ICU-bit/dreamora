@@ -197,6 +197,11 @@ export interface AutoExtractSnapshot {
   readonly overflowDropped: number
   readonly invalidatedAfterDeleteOrRevoke: number
   readonly rateLimitDeferrals: number
+  /** 精细化监控：正在执行模型抽取批次数 / 最老排队消息已等待毫秒 / 防抖剩余毫秒 / 上次模型成功时间戳。 */
+  readonly inFlightCount: number
+  readonly oldestQueuedMs: number
+  readonly debounceRemainingMs: number
+  readonly lastSuccessAt: number | null
 }
 
 interface PendingMessage {
@@ -210,6 +215,8 @@ interface SessionQueue {
   readonly messages: Map<number, string>
   timer: ReturnType<typeof setTimeout> | null
   retryCount: number
+  firstQueuedAt: number
+  debounceDueAt: number | null
 }
 
 export interface AutoExtractorDeps {
@@ -253,6 +260,7 @@ export class DreamoraAutoExtractor {
   private rateLimitDeferrals = 0
   private authFailurePaused = false
   private lastErrorCode: string | null = null
+  private lastSuccessAt: number | null = null
 
   constructor(deps: AutoExtractorDeps) {
     this.deps = deps
@@ -327,10 +335,11 @@ export class DreamoraAutoExtractor {
         const oldestKey = this.queues.keys().next().value
         if (typeof oldestKey === 'string') this.dropQueue(oldestKey)
       }
-      q = { sessionId: input.sessionId, scope: resolved.scope, messages: new Map(), timer: null, retryCount: 0 }
+      q = { sessionId: input.sessionId, scope: resolved.scope, messages: new Map(), timer: null, retryCount: 0, firstQueuedAt: Date.now(), debounceDueAt: null }
       this.queues.set(input.sessionId, q)
     }
     q.scope = resolved.scope
+    if (q.messages.size === 0) q.firstQueuedAt = Date.now()
     if (!q.messages.has(input.seq)) {
       const maxPending = this.deps.maxPendingMessages ?? 200
       if (q.messages.size >= maxPending) return false
@@ -338,8 +347,10 @@ export class DreamoraAutoExtractor {
     }
 
     if (q.timer !== null) clearTimeout(q.timer)
+    q.debounceDueAt = Date.now() + this.deps.debounceMs
     q.timer = setTimeout(() => {
       q!.timer = null
+      q!.debounceDueAt = null
       this.scheduleFlush(input.sessionId)
     }, this.deps.debounceMs)
     q.timer.unref?.()
@@ -424,6 +435,7 @@ export class DreamoraAutoExtractor {
           signal: this.lifeAbort.signal,
         })
         this.modelCallsSucceeded += 1
+        this.lastSuccessAt = Date.now()
         modelText = res.text
       } catch (error) {
         this.handleModelFailure(sessionId, q, batch, error)
@@ -583,12 +595,26 @@ export class DreamoraAutoExtractor {
   }
 
   snapshot(): AutoExtractSnapshot {
+    const now = Date.now()
     let queuedMessages = 0
-    for (const q of this.queues.values()) queuedMessages += q.messages.size
+    let oldestFirstAt: number | null = null
+    let minDebounceRemainMs: number | null = null
+    for (const q of this.queues.values()) {
+      queuedMessages += q.messages.size
+      if (q.messages.size > 0 && (oldestFirstAt === null || q.firstQueuedAt < oldestFirstAt)) oldestFirstAt = q.firstQueuedAt
+      if (q.debounceDueAt !== null) {
+        const remain = Math.max(0, q.debounceDueAt - now)
+        if (minDebounceRemainMs === null || remain < minDebounceRemainMs) minDebounceRemainMs = remain
+      }
+    }
     return {
       enabled: !this.disposed && !this.authFailurePaused,
       queuedSessions: this.queues.size,
       queuedMessages,
+      inFlightCount: this.activeFlushes,
+      oldestQueuedMs: oldestFirstAt !== null ? Math.max(0, now - oldestFirstAt) : 0,
+      debounceRemainingMs: minDebounceRemainMs ?? 0,
+      lastSuccessAt: this.lastSuccessAt,
       authFailurePaused: this.authFailurePaused,
       lastErrorCode: this.lastErrorCode,
       enqueuedBatches: this.enqueuedBatches,

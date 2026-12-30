@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { MemoryStore, defaultDatabaseFilename } from '@dreamora/core'
@@ -33,6 +33,8 @@ import { registerCaptureNotice, computePrefixCaptureIds } from './capture-notice
 import type { AutoExtractSnapshot } from './auto-extract.js'
 import type { ModelGovernorSnapshot } from './model-guard.js'
 import type { AutoRecallSnapshot } from './auto-recall.js'
+import { createRuntimeMonitor, wrapToolForMonitor } from './runtime-monitor.js'
+import type { AutomationMonitorSnapshot } from './runtime-monitor.js'
 
 export interface DreamoraAutomationStatus {
   readonly autoExtractMode: 'off' | 'host' | 'openai'
@@ -41,6 +43,7 @@ export interface DreamoraAutomationStatus {
   readonly extract: AutoExtractSnapshot | null
   readonly governor: ModelGovernorSnapshot | null
   readonly recall: AutoRecallSnapshot | null
+  readonly monitor: AutomationMonitorSnapshot
 }
 
 export interface DreamoraAutomationService {
@@ -131,6 +134,16 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const resolver = new ScopeResolver({ workspaces, bindings, enableProjectScope: cfg.enableProjectScope })
     const lastUserSeq = new Map<string, number>()
     const lastRouteBySession = new Map<string, { provider: string; model: string }>()
+  const dbFilePath = cfg.databasePath !== '' ? cfg.databasePath : defaultDatabaseFilename()
+  const runtimeMonitor = createRuntimeMonitor({
+    getDbFilePath: () => {
+      try {
+        return statSync(dbFilePath).size >= 0 ? dbFilePath : null
+      } catch {
+        return null
+      }
+    },
+  })
     const isLocalOnlyScope = (scope: { kind: string; id: string }): boolean =>
       scope.kind === 'workspace' && cfg.localOnlyWorkspaceIds.includes(scope.id)
 
@@ -217,6 +230,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
                 if (typeof oldest === 'string') lastRouteBySession.delete(oldest)
               }
               lastRouteBySession.set(sid, { provider: ms.provider, model: ms.model })
+              runtimeMonitor.recordRoute(sid, ms.provider, ms.model)
             }
           } catch {
             // Route hint observation is best-effort only.
@@ -254,6 +268,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         extract: extractor?.snapshot() ?? null,
         governor: governor?.snapshot() ?? null,
         recall: recallHandle?.engine.snapshot() ?? null,
+        monitor: runtimeMonitor.snapshot(),
       }),
     }
     ctx.provide('dreamoraAutomation', automationService)
@@ -267,7 +282,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
 
     const tools = createDreamoraTools({ store, resolver, workspaces, sessionQuery, lastUserSeq, onMemoryRemoved, onMemoryCorrected })
     for (const tool of tools) {
-      ctx.tools.register(tool)
+      ctx.tools.register(wrapToolForMonitor(tool, runtimeMonitor))
     }
 
     // Hide all dreamora_* tools from non-main sessions (subagent/side/rewind) using official agent.ctx.tools.restrict,
@@ -382,6 +397,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
           body,
           sources: [{ kind: 'message', id: locator }],
         })
+        runtimeMonitor.recordPrefixCapture()
       } catch {
         // Rule capture is best-effort: replay conflicts, busy DB or closed store never break the host session loop.
       }
@@ -524,6 +540,7 @@ export type {
 export type { ResolvedConfig } from './config.js'
 export { ALL_CONFIG_KEYS, LIVE_CONFIG_KEYS, RELOAD_CONFIG_KEYS, createLiveConfig } from './config.js'
 export { DREAMORA_ENTRY_ID, createDreamoraConfigAdmin } from './admin-config.js'
+export { createRuntimeMonitor, wrapToolForMonitor } from './runtime-monitor.js'
 export type { ConfigAdminDeps, ConfigAdminService, ConfigEditorLike, HostLlmDirectoryLike } from './admin-config.js'
 export {
   ADMIN_HTTP_PATH_PREFIX,

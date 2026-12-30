@@ -142,7 +142,7 @@ test('HTTP route table: 14 POST-only buffered routes under /api/dreamora-admin, 
   assert.equal(arrJson.data.ok, false)
 })
 
-test('overview: auto-selects live main session, exposes workspace/global and bound project; fails closed without main session', async (t) => {
+test('overview: auto-selects live main session, exposes workspace/global and bound project; falls back to global-only without main session', async (t) => {
   const fx = createFixture(t)
   const ov1 = (await fx.call('overview', {})).data
   assert.equal(ov1.ok, true)
@@ -158,8 +158,31 @@ test('overview: auto-selects live main session, exposes workspace/global and bou
 
   const bare = createFixture(t, { withMainSessions: false })
   const ovNone = (await bare.call('overview', {})).data
-  assert.equal(ovNone.ok, false)
-  assert.equal(ovNone.code, 'SCOPE_UNAVAILABLE')
+  assert.equal(ovNone.ok, true)
+  assert.equal(ovNone.sessionId, '')
+  assert.deepEqual(ovNone.scopes.map((/** @type {any} */ s) => s.kind), ['global'])
+  assert.ok(ovNone.memorySummary !== undefined)
+
+  // 无存活会话时：全局配置读写与 global scope 读写可用；workspace scope 仍严格拒绝。
+  ;(/** @type {any} */ (bare.deps)).configAdmin = {
+    getConfig: () => ({ ok: true, values: { budgetUsd: 0 }, revision: 'r1', writable: true, backups: { backupDir: '', total: 0, items: [] } }),
+    updateConfig: (/** @type {any} */ req) => ({ ok: true, revision: 'r2', values: { budgetUsd: req.patch.budgetUsd }, applied: 'hot' }),
+    listModels: () => ({ ok: true, models: [] }),
+    testModel: () => ({ ok: true, message: 'not called' }),
+  }
+  const cg = (await bare.call('config-get', {})).data
+  assert.equal(cg.ok, true)
+  const cu = (await bare.call('config-update', { patch: { budgetUsd: 2 } })).data
+  assert.equal(cu.ok, true)
+  assert.equal(cu.values.budgetUsd, 2)
+  const gCreate = (await bare.call('create', { selector: { kind: 'global' }, body: '无会话全局记忆', tags: ['兜底'] })).data
+  assert.equal(gCreate.ok, true)
+  const gList = (await bare.call('list', { selector: { kind: 'global' } })).data
+  assert.equal(gList.ok, true)
+  assert.equal(gList.count, 1)
+  const wList = (await bare.call('list', { selector: { kind: 'workspace' } })).data
+  assert.equal(wList.ok, false)
+  assert.equal(wList.code, 'SCOPE_UNAVAILABLE')
 })
 
 test('subagent sessionId in HTTP body is never used as caller; body origin spoof is ignored', async (t) => {
@@ -389,4 +412,23 @@ test('registerAdminHttpLifecycle: registers on connection service when available
     inject: (/** @type {string[]} */ _n, /** @type {(c: any) => void} */ cb) => cb({ get: () => ({ fetch: {} }) }),
   }), fx.deps)
   assert.doesNotThrow(() => dreamoraPlugin.registerAdminHttpLifecycle(/** @type {any} */ ({}), fx.deps))
+})
+
+test('overview memorySummary: 跨 scope 精确计数与 Top 8 标签聚合，不改变 14 条路由契约', async (t) => {
+  const fx = createFixture(t)
+  assert.equal(fx.routes.length, 14)
+  for (let i = 0; i < 3; i += 1) {
+    const r = (await fx.call('create', { selector: { kind: 'workspace' }, body: `偏好测试 ${i}`, tags: ['饮品', `标签${i}`] })).data
+    assert.equal(r.ok, true)
+  }
+  const g = (await fx.call('create', { selector: { kind: 'global' }, body: '全局偏好手冲咖啡', tags: ['饮品'] })).data
+  assert.equal(g.ok, true)
+  const ov = (await fx.call('overview', {})).data
+  assert.equal(ov.ok, true)
+  assert.equal(ov.memorySummary.byKind.workspace, 3)
+  assert.equal(ov.memorySummary.byKind.global, 1)
+  assert.equal(ov.memorySummary.total, ov.memorySummary.byKind.workspace + ov.memorySummary.byKind.project + ov.memorySummary.byKind.global)
+  const tagMap = Object.fromEntries(/** @type {Array<[string, number]>} */ (ov.memorySummary.tags))
+  assert.equal(tagMap['饮品'], 4)
+  assert.ok(ov.memorySummary.tags.length <= 8)
 })

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@dreamora/core'
 import type { MemoryStore, Scope } from '@dreamora/core'
 import { readAuthorizedSource } from './source.js'
 import { bodyValidationError } from './security.js'
@@ -189,10 +190,22 @@ function resolveScoped(
 ):
   | { ok: true; sessionId: string; scope: Scope; workspaceId: string; workspaceDir: string; selector: ScopeSelector }
   | Failure {
-  const caller = resolveHttpCallerSession(deps, body.sessionId)
-  if (!caller.ok) return caller
   const selector = parseSelector(body.selector)
   if (isFailure(selector)) return selector
+  const caller = resolveHttpCallerSession(deps, body.sessionId)
+  if (!caller.ok) {
+    // 插件管理面板在宿主尚无存活会话时（如刚启动未开聊天）仍需读写全局记忆与全局配置；
+    // global scope id 固定为 user:$local，不依赖会话工作区，不会泄露任何工作区私有记忆。
+    if (selector.kind !== 'global') return caller
+    return {
+      ok: true,
+      sessionId: '',
+      scope: createScope('global', 'user:$local'),
+      workspaceId: '',
+      workspaceDir: '',
+      selector,
+    }
+  }
   const resolved = deps.resolver.resolveScope(caller.sessionId, undefined, selector, options)
   if (!resolved.ok) return resolved
   return {
@@ -213,38 +226,63 @@ async function handleEndpoint(
   switch (endpoint) {
     case 'overview': {
       const caller = resolveHttpCallerSession(deps, body.sessionId)
-      if (!caller.ok) return caller
       const scopes: Array<{ kind: 'workspace' | 'global' | 'project'; label: string; selector: ScopeSelector }> = []
       let workspaceDir = ''
-      const wsRes = deps.resolver.resolveScope(
-        caller.sessionId,
-        undefined,
-        { kind: 'workspace' },
-        { createProject: false },
-      )
-      if (wsRes.ok) {
-        workspaceDir = wsRes.workspaceDir
-        scopes.push({ kind: 'workspace', label: '当前工作区', selector: { kind: 'workspace' } })
-        const projRes = deps.resolver.resolveScope(
+      if (caller.ok) {
+        const wsRes = deps.resolver.resolveScope(
           caller.sessionId,
           undefined,
-          { kind: 'project', repoDir: workspaceDir },
+          { kind: 'workspace' },
           { createProject: false },
         )
-        if (projRes.ok && projRes.scope.kind === 'project') {
-          scopes.push({
-            kind: 'project',
-            label: `项目范围 (${projRes.scope.id})`,
-            selector: { kind: 'project', repoDir: workspaceDir },
-          })
+        if (wsRes.ok) {
+          workspaceDir = wsRes.workspaceDir
+          scopes.push({ kind: 'workspace', label: '当前工作区', selector: { kind: 'workspace' } })
+          const projRes = deps.resolver.resolveScope(
+            caller.sessionId,
+            undefined,
+            { kind: 'project', repoDir: workspaceDir },
+            { createProject: false },
+          )
+          if (projRes.ok && projRes.scope.kind === 'project') {
+            scopes.push({
+              kind: 'project',
+              label: `项目范围 (${projRes.scope.id})`,
+              selector: { kind: 'project', repoDir: workspaceDir },
+            })
+          }
         }
       }
       scopes.push({ kind: 'global', label: '全局 (跨项目)', selector: { kind: 'global' } })
+      const tagCounts = new Map<string, number>()
+      const byKind = { workspace: 0, project: 0, global: 0 }
+      let memoryTotal = 0
+      for (const sc of scopes) {
+        const scope = sc.kind === 'global' && !caller.ok
+          ? createScope('global', 'user:$local')
+          : (caller.ok ? (() => {
+              const rs = deps.resolver.resolveScope(caller.sessionId, undefined, sc.selector, { createProject: false })
+              return rs.ok ? rs.scope : null
+            })() : null)
+        if (scope === null) continue
+        try {
+          const items = deps.store.list(scope)
+          if (sc.kind === 'workspace') byKind.workspace += items.length
+          else if (sc.kind === 'project') byKind.project += items.length
+          else byKind.global += items.length
+          for (const m of items) for (const t of m.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
+        } catch {
+          // 单个 scope 读取失败不影响其他范围统计
+        }
+      }
+      memoryTotal = byKind.workspace + byKind.project + byKind.global
+      const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
       return {
         ok: true,
-        sessionId: caller.sessionId,
+        sessionId: caller.ok ? caller.sessionId : '',
         workspaceDir,
         scopes,
+        memorySummary: { total: memoryTotal, byKind, tags: topTags },
         ...deps.getAutomationStatus === undefined ? {} : { automation: deps.getAutomationStatus() },
       }
     }
@@ -427,15 +465,12 @@ async function handleEndpoint(
     }
 
     case 'config-get': {
-      const caller = resolveHttpCallerSession(deps, body.sessionId)
-      if (!caller.ok) return caller
+      // 插件配置为 profile 级全局配置，不绑定具体会话；无存活主会话时面板同样要能读取与保存。
       if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
       return deps.configAdmin.getConfig()
     }
 
     case 'config-update': {
-      const caller = resolveHttpCallerSession(deps, body.sessionId)
-      if (!caller.ok) return caller
       if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
       return deps.configAdmin.updateConfig({
         patch: body.patch,
@@ -444,15 +479,11 @@ async function handleEndpoint(
     }
 
     case 'model-options': {
-      const caller = resolveHttpCallerSession(deps, body.sessionId)
-      if (!caller.ok) return caller
       if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
       return deps.configAdmin.listModels(body)
     }
 
     case 'model-test': {
-      const caller = resolveHttpCallerSession(deps, body.sessionId)
-      if (!caller.ok) return caller
       if (deps.configAdmin === undefined) return fail('CONFIG_ADMIN_UNAVAILABLE', '当前环境未挂载配置管理服务。')
       return deps.configAdmin.testModel(body)
     }

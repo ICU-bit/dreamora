@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { SettingsPanel } from './SettingsPanel.js'
+import { OverviewPanel } from './OverviewPanel.js'
+import { DREAMORA_CSS, detectHostTheme } from './dm-theme.js'
 import {
   formatTagText,
   parseTagText,
@@ -20,14 +22,14 @@ const S = {
   page: {
     height: '100%',
     overflowY: 'auto',
-    background: 'var(--dsw-alias-bg-base, #ffffff)',
+    background: 'transparent',
     color: 'var(--dsw-alias-label-primary, #1f2328)',
     padding: '20px 24px',
     boxSizing: 'border-box',
     fontSize: '14px',
     lineHeight: 1.5,
   } as CSSProperties,
-  inner: { maxWidth: '900px', margin: '0 auto' } as CSSProperties,
+  inner: { maxWidth: '1120px', margin: '0 auto' } as CSSProperties,
   headerRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' } as CSSProperties,
   title: { margin: 0, fontSize: '20px', fontWeight: 600 } as CSSProperties,
   muted: { color: 'var(--dsw-alias-label-secondary, #656d76)', fontSize: '13px' } as CSSProperties,
@@ -470,9 +472,14 @@ export interface MemoryCenterProps {
   readonly download?: (filename: string, content: string, mime: string) => void
 }
 
-/** Stateful container owning API calls; delegates all DOM structure to pure MemoryCenterView. */
+/** Stateful container owning API calls; delegates memory list structure to pure MemoryCenterView. */
 export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterProps): ReactElement {
-  const [panelTab, setPanelTab] = useState<'memories' | 'settings'>('memories')
+  const [panelTab, setPanelTab] = useState<'overview' | 'memories' | 'settings'>('overview')
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => detectHostTheme())
+  const [settingsSearch, setSettingsSearch] = useState('')
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const [gliderPos, setGliderPos] = useState<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false })
   const [sessionId, setSessionId] = useState<string>('')
   const [scopes, setScopes] = useState<readonly ScopeOptionView[]>([])
   const [activeSelector, setActiveSelector] = useState<ScopeSelectorView>({ kind: 'workspace' })
@@ -726,114 +733,192 @@ export function MemoryCenter({ api, download = defaultDownload }: MemoryCenterPr
     })()
   }, [api, importPreview, sessionId, activeSelector, refreshList])
 
+  useEffect(() => {
+    const measure = (): void => {
+      const el = tabBtnRefs.current[panelTab]
+      if (el !== null && el !== undefined && el.offsetWidth > 0) setGliderPos({ x: el.offsetLeft, w: el.offsetWidth, ready: true })
+    }
+    measure()
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    return undefined
+  }, [panelTab])
+
+  // 设置页快捷键：`/` 或 Ctrl+K 聚焦顶栏搜索，Esc 清空
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+    const onKey = (e: KeyboardEvent): void => {
+      if (panelTab !== 'settings') return
+      const target = e.target as { tagName?: string } | null
+      const inInput = target !== null && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      if ((e.key === '/' && !inInput) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setSettingsSearch('')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [panelTab])
+
+  const handleJumpTag = useCallback((tag: string): void => {
+    setPanelTab('memories')
+    setQuery(tag)
+    void (async () => {
+      const sid = sessionId !== '' ? { sessionId } : {}
+      const candidates = activeSelector.kind === 'workspace'
+        ? scopes.map(s => s.selector)
+        : [{ kind: 'workspace' } as ScopeSelectorView, ...scopes.map(s => s.selector)]
+      for (const selector of candidates) {
+        const res = await api.list({ ...sid, selector, query: '', mode: 'substring', limit: 100 })
+        if (res.ok) {
+          const matched = res.memories.filter(m => m.tags.includes(tag) || m.body.includes(tag))
+          if (matched.length > 0) {
+            setActiveSelector(selector)
+            const opt = scopes.find(s => s.kind === selector.kind && (s.selector.repoDir ?? '') === (selector.repoDir ?? ''))
+            if (opt !== undefined) setActiveScopeKey(scopeKeyOf(opt))
+            setMemories(matched)
+            return
+          }
+        }
+      }
+      // 标签热榜跨 scope 汇总，若 100 条内未命中则回退普通关键词检索
+      void refreshList(sessionId, activeSelector, tag, searchMode)
+    })()
+  }, [activeSelector, api, refreshList, scopes, searchMode, sessionId])
+
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--dsw-alias-bg-base, #ffffff)' }}>
-      <div
-        role="tablist"
-        aria-label="记忆中心功能标签"
-        style={{
-          display: 'flex',
-          gap: '4px',
-          padding: '12px 24px 0',
-          background: 'var(--dsw-alias-bg-base, #ffffff)',
-          borderBottom: '1px solid var(--dsw-alias-border-l1, #d0d7de)',
-          flexShrink: 0,
-        }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={panelTab === 'memories'}
-          data-memory-tab="memories"
-          onClick={() => setPanelTab('memories')}
-          style={{
-            cursor: 'pointer',
-            background: 'transparent',
-            border: 'none',
-            borderBottom: panelTab === 'memories' ? '2px solid var(--dsw-alias-state-business-primary, #0969da)' : '2px solid transparent',
-            color: panelTab === 'memories' ? 'var(--dsw-alias-label-primary, #1f2328)' : 'var(--dsw-alias-label-secondary, #656d76)',
-            fontWeight: panelTab === 'memories' ? 600 : 400,
-            padding: '6px 14px 8px',
-            fontSize: '14px',
-          }}
-        >
-          记忆管理
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={panelTab === 'settings'}
-          data-memory-tab="settings"
-          onClick={() => setPanelTab('settings')}
-          style={{
-            cursor: 'pointer',
-            background: 'transparent',
-            border: 'none',
-            borderBottom: panelTab === 'settings' ? '2px solid var(--dsw-alias-state-business-primary, #0969da)' : '2px solid transparent',
-            color: panelTab === 'settings' ? 'var(--dsw-alias-label-primary, #1f2328)' : 'var(--dsw-alias-label-secondary, #656d76)',
-            fontWeight: panelTab === 'settings' ? 600 : 400,
-            padding: '6px 14px 8px',
-            fontSize: '14px',
-          }}
-        >
-          插件设置
+    <div className="dm-root" data-theme={theme} style={{ height: '100%' }}>
+      <style data-dreamora-style="1">{DREAMORA_CSS}</style>
+      <div className="panel-top">
+        <div className="seg-track" role="tablist" aria-label="记忆中心功能标签">
+          <span
+            className="seg-glider"
+            style={{
+              opacity: gliderPos.ready ? 1 : 0,
+              transform: `translateX(${gliderPos.x}px)`,
+              ...(gliderPos.ready ? { width: `${gliderPos.w}px` } : {}),
+            }}
+          />
+          {([['overview', '运行状态'], ['memories', '记忆管理'], ['settings', '插件设置']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              ref={(el) => { tabBtnRefs.current[id] = el }}
+              type="button"
+              role="tab"
+              aria-selected={panelTab === id}
+              data-memory-tab={id}
+              className={`seg-btn${panelTab === id ? ' active' : ''}`}
+              onClick={() => setPanelTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {panelTab === 'settings' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>
+            <div className="search-bar">
+              <svg className="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+              <input
+                ref={searchInputRef}
+                placeholder="搜索设置：如 Key、限流、思考…"
+                autoComplete="off"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.currentTarget.value)}
+                data-settings-search="1"
+              />
+              {settingsSearch !== '' ? (
+                <button type="button" className="search-clear" title="清空搜索" onClick={() => setSettingsSearch('')}>×</button>
+              ) : <span className="kbd-hint">/</span>}
+            </div>
+          </div>
+        ) : (
+          <span style={{ fontSize: '11.5px', color: 'var(--label-3)', marginLeft: 'auto' }}>
+            {panelTab === 'overview' ? '本地运行 · 实时指标概览' : '本地持久化 · 可追溯来源原话'}
+          </span>
+        )}
+        <button type="button" className="btn btn-sm btn-ghost" title="切换深色 / 浅色玻璃主题" onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}>
+          {theme === 'dark' ? (
+            <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: 4, verticalAlign: '-2px' }}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>深色</>
+          ) : (
+            <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: 4, verticalAlign: '-2px' }}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>浅色</>
+          )}
         </button>
       </div>
-      <div style={{ flex: 1, minHeight: 0 }}>
-        {panelTab === 'settings'
-          ? <SettingsPanel api={api} sessionId={sessionId} />
-          : (
-            <MemoryCenterView
-      loading={loading}
-      scopes={scopes}
-      activeScopeKey={activeScopeKey}
-      workspaceDir={workspaceDir}
-      memories={memories}
-      query={query}
-      searchMode={searchMode}
-      newBody={newBody}
-      newTags={newTags}
-      editingId={editingId}
-      editBody={editBody}
-      editTags={editTags}
-      confirmingDeleteId={confirmingDeleteId}
-      expandedSourcesId={expandedSourcesId}
-      sourceTexts={sourceTexts}
-      sourceErrors={sourceErrors}
-      banner={banner}
-      importPreview={importPreview}
-      busy={busy}
-      onSelectScope={handleSelectScope}
-      onQueryChange={setQuery}
-      onSearchModeChange={setSearchMode}
-      onSearch={handleSearch}
-      onClearQuery={handleClearQuery}
-      onRefresh={() => {
-        void refreshList(sessionId, activeSelector)
-      }}
-      onNewBodyChange={setNewBody}
-      onNewTagsChange={setNewTags}
-      onCreate={handleCreate}
-      onStartEdit={(m) => {
-        setEditingId(m.memoryId)
-        setEditBody(m.body)
-        setEditTags(formatTagText(m.tags))
-        setConfirmingDeleteId(null)
-      }}
-      onCancelEdit={() => setEditingId(null)}
-      onEditBodyChange={setEditBody}
-      onEditTagsChange={setEditTags}
-      onSaveEdit={handleSaveEdit}
-      onAskDelete={setConfirmingDeleteId}
-      onConfirmDelete={handleConfirmDelete}
-      onToggleSources={(id) => setExpandedSourcesId((prev) => (prev === id ? null : id))}
-      onReadSource={handleReadSource}
-      onExport={handleExport}
-      onPreviewImportText={handlePreviewImportText}
-      onConfirmImport={handleConfirmImport}
-              onDismissImport={() => setImportPreview(null)}
-            />
-          )}
+
+      <div className="dm-body-wrap">
+        <div className="dm-ambient" aria-hidden="true"><div className="blob blob-1" /><div className="blob blob-2" /><div className="blob blob-3" /></div>
+
+        {/* 三标签常驻挂载，切换只切 display，设置草稿与搜索输入不丢失 */}
+        <div className="dm-tab-pane" style={{ display: panelTab === 'overview' ? 'block' : 'none' }}>
+          <OverviewPanel
+            api={api}
+            sessionId={sessionId}
+            active={panelTab === 'overview'}
+            onJumpSettings={() => setPanelTab('settings')}
+            onJumpTag={handleJumpTag}
+          />
+        </div>
+
+        <div className="dm-tab-pane" style={{ display: panelTab === 'memories' ? 'block' : 'none' }}>
+          <MemoryCenterView
+            loading={loading}
+            scopes={scopes}
+            activeScopeKey={activeScopeKey}
+            workspaceDir={workspaceDir}
+            memories={memories}
+            query={query}
+            searchMode={searchMode}
+            newBody={newBody}
+            newTags={newTags}
+            editingId={editingId}
+            editBody={editBody}
+            editTags={editTags}
+            confirmingDeleteId={confirmingDeleteId}
+            expandedSourcesId={expandedSourcesId}
+            sourceTexts={sourceTexts}
+            sourceErrors={sourceErrors}
+            banner={banner}
+            importPreview={importPreview}
+            busy={busy}
+            onSelectScope={handleSelectScope}
+            onQueryChange={setQuery}
+            onSearchModeChange={setSearchMode}
+            onSearch={handleSearch}
+            onClearQuery={handleClearQuery}
+            onRefresh={() => {
+              void refreshList(sessionId, activeSelector)
+            }}
+            onNewBodyChange={setNewBody}
+            onNewTagsChange={setNewTags}
+            onCreate={handleCreate}
+            onStartEdit={(m) => {
+              setEditingId(m.memoryId)
+              setEditBody(m.body)
+              setEditTags(formatTagText(m.tags))
+              setConfirmingDeleteId(null)
+            }}
+            onCancelEdit={() => setEditingId(null)}
+            onEditBodyChange={setEditBody}
+            onEditTagsChange={setEditTags}
+            onSaveEdit={handleSaveEdit}
+            onAskDelete={setConfirmingDeleteId}
+            onConfirmDelete={handleConfirmDelete}
+            onToggleSources={(id) => setExpandedSourcesId((prev) => (prev === id ? null : id))}
+            onReadSource={handleReadSource}
+            onExport={handleExport}
+            onPreviewImportText={handlePreviewImportText}
+            onConfirmImport={handleConfirmImport}
+            onDismissImport={() => setImportPreview(null)}
+          />
+        </div>
+
+        <div className="dm-tab-pane" style={{ display: panelTab === 'settings' ? 'block' : 'none' }}>
+          <SettingsPanel api={api} sessionId={sessionId} externalSearch={settingsSearch} />
+        </div>
       </div>
     </div>
   )

@@ -37,6 +37,8 @@ export interface AutoRecallSnapshot {
   readonly zeroHit: number
   readonly timeouts: number
   readonly errors: number
+  /** 精细化监控：最近最多 20 次本地召回耗时（毫秒，含超时样本，超时值接近 timeoutMs）。 */
+  readonly recentDurationsMs: readonly number[]
 }
 
 /** Narrow structural session view for surface-aware recall history (works with real Session and test stubs). */
@@ -206,6 +208,7 @@ export class DreamoraAutoRecall {
   private zeroHit = 0
   private timeouts = 0
   private errors = 0
+  private readonly recentDurationsMs: number[] = []
 
   constructor(deps: AutoRecallDeps) {
     this.deps = deps
@@ -264,6 +267,7 @@ export class DreamoraAutoRecall {
       timer = setTimeout(() => resolve('timeout'), this.deps.timeoutMs)
       timer.unref?.()
     })
+    const startedAt = Date.now()
     try {
       const work = Promise.resolve().then(() => {
         const candidates = this.localRecall(resolved.scope, query)
@@ -286,6 +290,8 @@ export class DreamoraAutoRecall {
       return null
     } finally {
       if (timer !== null) clearTimeout(timer)
+      this.recentDurationsMs.push(Math.max(0, Date.now() - startedAt))
+      if (this.recentDurationsMs.length > 20) this.recentDurationsMs.shift()
     }
   }
 
@@ -393,6 +399,7 @@ export class DreamoraAutoRecall {
       zeroHit: this.zeroHit,
       timeouts: this.timeouts,
       errors: this.errors,
+      recentDurationsMs: [...this.recentDurationsMs],
     }
   }
 }

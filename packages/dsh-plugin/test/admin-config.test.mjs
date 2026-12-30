@@ -452,7 +452,7 @@ test('configAdmin.testModel runs one tiny completion with reasoningEffort and ne
   assert.equal(hostCalls, 1)
 })
 
-test('HTTP config endpoints require live main session (subagent-only callers rejected before touching configAdmin)', async () => {
+test('HTTP config endpoints are profile-global (configurable even before any main session starts; memory scopes still session-bound)', async () => {
   let serviceCalls = 0
   const stubService = {
     getConfig: () => { serviceCalls += 1; return { ok: true, marker: true } },
@@ -480,17 +480,38 @@ test('HTTP config endpoints require live main session (subagent-only callers rej
   assert.equal((await invoke('model-test', { sessionId: 'main-1', mode: 'host' })).ok, true)
   assert.equal(serviceCalls, 4)
 
-  // 非主会话 sessionId 但列表里仍有主会话：回退到主会话允许；若完全没有主会话则直接拒绝且服务 0 次调用
-  const lockedRoutes = dreamoraPlugin.createDreamoraAdminRoutes(/** @type {any} */ ({
+  // 插件配置是 profile 级全局设置：宿主刚启动尚无存活主会话时也应能读写配置与读取模型列表
+  //（安全边界由 ctx.connection.fetch 的 owner-only 鉴权与 Host/Origin 校验保证，不依赖会话是否存在）。
+  const noSessionRoutes = dreamoraPlugin.createDreamoraAdminRoutes(/** @type {any} */ ({
     isMainSession: () => false,
     listMainSessionIds: () => [],
     configAdmin: stubService,
   }))
   for (const ep of ['config-get', 'config-update', 'model-options', 'model-test']) {
-    const r = lockedRoutes.find(x => x.path.endsWith(`/${ep}`))
+    const r = noSessionRoutes.find(x => x.path.endsWith(`/${ep}`))
     assert.ok(r !== undefined)
-    const res = await r.fetch(new Request(`http://127.0.0.1${r.path}`, { method: 'POST', body: JSON.stringify({ sessionId: 'subagent-1', patch: {} }) }))
-    assert.equal((await res.json()).ok, false)
+    const res = await r.fetch(new Request(`http://127.0.0.1${r.path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'subagent-1', patch: {} }) }))
+    assert.equal((await res.json()).ok, true)
   }
-  assert.equal(serviceCalls, 4)
+  assert.equal(serviceCalls, 8)
+})
+
+test('ConfigAdmin.getConfig: backups 只读列最近 5 份 .yml 按 mtime 倒序，目录不存在容错', async (t) => {
+  const { utimesSync } = await import('node:fs')
+  const dir = tempDir(t, 'dreamora-backups-')
+  assert.deepEqual(/** @type {any} */ (makeAdmin({ dir: join(dir, 'missing') }).admin.getConfig()).backups.items, [])
+  for (let i = 0; i < 7; i += 1) {
+    const p = join(dir, `config-${i}.yml`)
+    writeFileSync(p, `autoRecall: false\n# backup ${i}\n`, 'utf8')
+    const tms = Math.floor((Date.now() - (10 - i) * 60000) / 1000)
+    utimesSync(p, tms, tms)
+  }
+  writeFileSync(join(dir, 'ignore.txt'), 'not yaml', 'utf8')
+  const bk = /** @type {any} */ (makeAdmin({ dir }).admin.getConfig()).backups
+  assert.equal(bk.backupDir, dir)
+  assert.equal(bk.total, 7)
+  assert.equal(bk.items.length, 5)
+  assert.equal(bk.items[0].name, 'config-6.yml')
+  assert.equal(bk.items[4].name, 'config-2.yml')
+  assert.ok(typeof bk.items[0].mtimeMs === 'number')
 })

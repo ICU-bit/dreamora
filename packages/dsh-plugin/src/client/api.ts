@@ -18,6 +18,12 @@ export interface ScopeOverview {
   readonly sessionId: string
   readonly workspaceDir: string
   readonly scopes: readonly ScopeOptionView[]
+  readonly automation?: AutomationStatusView | null
+  readonly memorySummary?: {
+    readonly total: number
+    readonly byKind: { readonly workspace: number; readonly project: number; readonly global: number }
+    readonly tags: readonly (readonly [string, number])[]
+  }
 }
 
 export interface MemorySourceView {
@@ -73,6 +79,15 @@ export interface AutomationStatusView {
   readonly extract: Record<string, unknown> | null
   readonly governor: Record<string, unknown> | null
   readonly recall: Record<string, unknown> | null
+  readonly monitor?: {
+    readonly currentRoute?: { readonly provider: string; readonly model: string } | null
+    readonly recentRoutes?: readonly { readonly sessionShort: string; readonly provider: string; readonly model: string; readonly ageMs: number }[]
+    readonly prefixCaptures?: number
+    readonly dbSizeBytes?: number | null
+    readonly dbFilePath?: string | null
+    readonly tools?: readonly { readonly name: string; readonly calls: number; readonly succeeded: number; readonly failed: number; readonly lastAt: number | null }[]
+    readonly recentToolLogs?: readonly { readonly at: number; readonly tool: string; readonly ok: boolean; readonly code: string; readonly summary: string }[]
+  }
 }
 
 export interface ConfigSnapshotView {
@@ -87,6 +102,11 @@ export interface ConfigSnapshotView {
   readonly liveKeys: readonly string[]
   readonly reloadKeys: readonly string[]
   readonly automation: AutomationStatusView | null
+  readonly backups?: {
+    readonly backupDir: string
+    readonly total: number
+    readonly items: readonly { readonly name: string; readonly mtimeMs: number }[]
+  }
 }
 
 export interface ConfigUpdateResultView {

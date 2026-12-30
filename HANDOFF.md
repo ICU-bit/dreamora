@@ -1,6 +1,23 @@
-# Dreamora · 开发交接｜2026-12-30（记忆中心插件设置页已开发并联调 Desktop；save 死循环与前缀回执修复 `0be54c15` 已推远端）
+# Dreamora · 开发交接｜2026-12-30（记忆中心 v5 玻璃拟态仪表盘已落地并在 Desktop 真机验收通过，已提交并推送远端）
 
 > **硬性协作规则（用户 2026-12-28 明确要求）：每一次本地提交都必须同步更新本 `HANDOFF.md`**（进度、提交链、环境复现命令、踩坑与规避、测试计数、安全边界、下一步），保证开发中断后换人/新开会话能凭本文件直接接手。不要只在聊天里口头说明。
+
+## -2. 最新批次（2026-12-30 晚·记忆中心 v5 玻璃拟态仪表盘落地，Desktop 真机验收通过；用户已授权 commit + push，提交哈希以 `git log -1` 与 `origin/main` 核对）
+
+- **本批范围**：按用户确认的 HTML 预览稿 v5 落地到 `packages/dsh-plugin`：毛玻璃 `backdrop-filter: blur(22px) saturate(1.65)`、开关/分段器滑块/手风琴真 CSS transition（非 innerHTML 重建）、行内防御性说明收进 `?` 气泡、默认「运行状态」仪表盘 + 可勾选「精细化监控」（7 个真实监控模块 + 分组筛选 + 快照 diff 实时指标事件流）、「记忆管理」保留原功能、「插件设置」支持 `即改即生效`（默认）/ `手动保存` 双模式、深/浅色玻璃主题切换、标签热榜点击跳「记忆管理」过滤。
+- **新增/修改文件**：
+  - 新增 `src/runtime-monitor.ts`（`createRuntimeMonitor`/`wrapToolForMonitor`：纯内存采集路由/工具统计/前缀计数/dbSize/dbFilePath，绝不记录 body/query 正文；`recentRoutes` 用单调自增 `seq` 排序修复同毫秒并列拿到旧会话路由的真实 bug）。
+  - 新增前端 `src/client/dm-theme.ts`、`dm-controls.tsx`、`OverviewPanel.tsx`；重写 `SettingsPanel.tsx`（保留 27+`openaiApiKey` 的 `data-settings-field` 与既有测试锚点）；改 `MemoryCenter.tsx`（三标签常驻 `display:none` 切换不丢草稿、滑块测量、`/`/`Ctrl+K` 搜索聚焦、SVG 主题按钮）、`src/client/index.ts`（导出 `OverviewPanel`/`DREAMORA_CSS`，`inject=['slots']` 与 2 个 slot 注册不变）、`auto-extract.ts`/`auto-recall.ts`/`index.ts`/`admin-config.ts`（`backups` 最近 5 份只读列表）/`api.ts`/`http-api.ts`（`overview.memorySummary` Top 8 标签，HTTP 路由仍严格 14 条）。
+  - **本轮新修的无会话可用性缺陷**：此前 `config-get`/`config-update`/`model-options`/`model-test` 和 `overview` 强制要求存在存活主会话（`resolveHttpCallerSession`），导致宿主刚启动未开聊天时面板报红 `SCOPE_UNAVAILABLE`、配置无法保存。现改为：4 个插件级全局配置端点不再依赖存活会话（仍由 `ctx.connection.fetch` owner-only 鉴权保护）；`overview` 无会话时降级为只统计 `global` scope（固定 `user:$local`）；`resolveScoped` 在无存活会话且 `selector.kind==='global'` 时允许访问全局记忆，`workspace` selector 仍严格返回 `SCOPE_UNAVAILABLE` 不泄露工作区记忆。
+  - 新增测试 `test/ui-v5-monitor.test.mjs`，扩展 `admin-config.test.mjs`、`http-api.test.mjs`；三套 tsc 全 0 错误，`node --test test/*.test.mjs` **89/89 全过**（全部离线、0 模型生成调用）。
+- **打包安装与真机验收（v5c，全过）**：
+  - 已用官方 `runPluginCommand` 安装 `C:\Users\nomore\AppData\Local\Dreamora\install\settings-v5c\dreamora-dsh-plugin-0.0.0-development.tgz` 进本机 `desktop` profile（Desktop profile `package.json` 指向该 tgz）。`pnpm pack` 后已 `git checkout -- pnpm-lock.yaml` 还原。
+  - CDP 全流程脚本 `settings-v5c\final-verify-v5c.mjs` 与结果 `cdp-final.json`：默认激活 `overview`、无 `SCOPE_UNAVAILABLE` 横幅、精细化开关伪元素 transform 45ms/结束帧数值不同且 DOM 节点引用不变、`.pipe-step` 不折行、搜索 `限流` 隐藏 12 行仅剩 `rateLimitPerMinute`、`budgetUsd` 改值自动落盘再改回原值（自动写前备份 13→15）、验收前后 `config-get.values` 完全一致（`budgetUsd:0`、`reasoningEffort:'low'`、`autoExtract:'host'` 等用户配置 0 漂移）、`cordis.patch.yml` `- id:` 条目数恒为 31。5 张最终截图在 `settings-v5c\shots\v5c-01..05*.png`。
+  - 验收后已通过 CDP `Browser.close` 优雅退出并**正常用户模式重启 Desktop（无 `--remote-debugging-port`）**。
+- **重要踩坑（第三方 `ds-harness-remote` 锁卡死，与 Dreamora 无关，务必知悉）**：
+  - 中途 Desktop 多次启动卡在 `HARNESS / Loading plugins…`（`ipcMain.handle('dsh-desktop:boot')` 的 `startup` Promise 不兑现）。根因是第三方插件 `ds-harness-remote` 的 `withQueueLock`（目录 `C:\Users\nomore\.dsh\.ds-harness-remote-migration`）在多次 `Stop-Process -Force` 强杀宿主后残留了死亡 PID 的 `.holder-*....tmp` 文件，后续宿主在锁排队/libuv 线程池里挂起（宿主进程 CPU 增量为 0、HTTP 端口已 LISTEN 但 cordis 插件 `await application` 未完成）。
+  - 处置与复现命令：① 关闭 Desktop 优先用 CDP `Browser.close`（优雅停机让宿主清理锁文件，实测退出后 0 残留进程），不要强杀；② 若已卡死，强杀全部 `DeepSeek Harness.exe` 后，仅删除 `credential-refresh-gate.holder-*` 中 PID 已不存在的文件（**绝不碰 `credential-refresh-gate` 主文件和 `authorization` 目录**），再重启即恢复正常；③ 必要时也可带环境变量 `UV_THREADPOOL_SIZE=64` 启动扩大 libuv 线程池规避。脚本参考 `settings-v5c\prep-and-clean.mjs`。
+- **用户数据与 Git 边界**：本机真实记忆库 `C:\Users\nomore\AppData\Local\Dreamora\memory.sqlite` 4 条测试记忆（蓝鲸 7391、玄武 5567、朱雀 8842、白泽 9999）完整未删。本批改动已同步更新 `CHANGELOG.md` 与本文档，用户已于 2026-12-30 21:20 左右明确授权 commit 并推送远端（提交哈希以 `git log -1` 与远端 `refs/heads/main` 核对为准）。
 
 ## -1. 最新批次（2026-12-30 晚·记忆中心「插件设置」页，已真机验收并获用户授权 commit + push，提交哈希以 git log -1 为准）
 

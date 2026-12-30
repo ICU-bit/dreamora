@@ -9,7 +9,7 @@
  *   用户在表单里新填的 Key 只在明确点击「保存」时落盘，点击「拉取模型」或「测试连接」时仅在内存中临时使用。
  * - 本模块不发任何模型请求除非用户显式触发 testModel；listModels 仅查目录（宿主 listModels 或 OpenAI GET /models）。
  */
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -166,6 +166,19 @@ function defaultBackupDir(): string {
     : join(tmpdir(), 'dreamora-config-backups')
 }
 
+/** 只读列出自动备份目录中最近 5 份备份与累计份数（目录不存在/无权限时安静降级为空）。 */
+function readBackupsSnapshot(backupDir: string): { backupDir: string; total: number; items: Array<{ name: string; mtimeMs: number }> } {
+  try {
+    const names = readdirSync(backupDir).filter(n => n.endsWith('.yml'))
+    const items = names
+      .map((name) => ({ name, mtimeMs: statSync(join(backupDir, name)).mtimeMs }))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    return { backupDir, total: items.length, items: items.slice(0, 5) }
+  } catch {
+    return { backupDir, total: 0, items: [] }
+  }
+}
+
 export function createDreamoraConfigAdmin(deps: ConfigAdminDeps): ConfigAdminService {
   const defaults = resolveConfig(undefined)
 
@@ -187,6 +200,7 @@ export function createDreamoraConfigAdmin(deps: ConfigAdminDeps): ConfigAdminSer
       liveKeys: [...LIVE_CONFIG_KEYS],
       reloadKeys: [...RELOAD_CONFIG_KEYS],
       automation: deps.getAutomationStatus?.() ?? null,
+      backups: readBackupsSnapshot(deps.backupDir ?? defaultBackupDir()),
     }
   }
 
