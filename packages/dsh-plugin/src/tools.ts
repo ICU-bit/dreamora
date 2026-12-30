@@ -6,6 +6,9 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { formatMessageLocator } from './locator.js'
 import { findSensitiveReason, normalizeTags, bodyValidationError } from './security.js'
+
+// 正文长度校验失败专用文案：不得与 memoryId/revision 校验失败混用，避免模型盲改正文/标签。
+const BODY_INPUT_MESSAGE = 'body must be 1-2000 non-blank characters, well-formed, and contain no NUL character.'
 import { readAuthorizedSource } from './source.js'
 import type { ScopeResolver } from './scope.js'
 import type { ScopeSelector, SessionQueryLike, WorkspaceRegistryLike } from './types.js'
@@ -68,7 +71,22 @@ const scopeParams = {
 
 function toSelector(args: { readonly scope?: 'workspace' | 'project' | 'global'; readonly repoDir?: string }): ScopeSelector {
   const kind = args.scope ?? 'workspace'
-  return args.repoDir !== undefined ? { kind, repoDir: args.repoDir } : { kind }
+  // repoDir 仅在 project scope 下有意义；其他 scope 忽略模型顺手带上的 repoDir，防止误路由。
+  return kind === 'project' && args.repoDir !== undefined ? { kind, repoDir: args.repoDir } : { kind }
+}
+
+/**
+ * 同范围重复写入的保守正文归一化键：只做 NFC、折叠空白、去掉书名号式引号与末尾句号。
+ * 目的：让模型把「记住：本项目测试暗号是蓝鲸 7391」改写成带「」和句号的版本时也能识别为同一条事实。
+ */
+function canonicalBodyKey(text: string): string {
+  return text.normalize('NFC').trim().replace(/[「」『』]/gu, '').replace(/\s+/gu, ' ').replace(/[。．.]+$/u, '').trim()
+}
+
+/** 在目标精确 scope 内查找正文等价的活跃记忆（list 本身只返回 is_deleted=0 的记录）。 */
+function findEquivalentMemory(store: import('@dreamora/core').MemoryStore, scope: Scope, body: string): ScopedMemory | undefined {
+  const key = canonicalBodyKey(body)
+  return store.list(scope).find((m) => canonicalBodyKey(m.body ?? '') === key)
 }
 
 function requireMainSession(exec: ToolRunContext): { ok: true; sessionId: string } | { ok: false; code: string; message: string } {
@@ -94,7 +112,7 @@ export function memoryErrorMessage(code: string): string {
     case 'EVENT_CONFLICT':
       return 'Event id conflicts with an earlier write; retry with a fresh write.'
     case 'INVALID_INPUT':
-      return 'Input violates Core limits: body 1-2000 characters, up to 32 tags of at most 64 characters.'
+      return 'Invalid memory input: check body (1-2000 non-blank chars), tags (<=32 items of <=64 chars), memoryId (omit or empty string to create; non-empty valid id to update), and revision (integer >= 1 when updating).'
     case 'INVALID_SCOPE':
       return 'Resolved scope is invalid.'
     case 'CLOSED':
@@ -175,7 +193,7 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
       render: (_args, value) => {
         if (!value.ok) return textBlock(`Dreamora search failed (${value.code}): ${value.message}`)
         const memories = value.memories ?? []
-        if (memories.length === 0) return textBlock('No memories found in the selected scope.')
+        if (memories.length === 0) return textBlock('No memories found in the selected scope (searches never auto-expand to other scopes; if a capture prefix was used, it is saved in workspace scope).')
         const lines = memories.map((m) => {
           const src = (m.sources ?? []).map((s) => `${s.kind}:${s.id}`).join(', ')
           return `- memoryId=${m.memoryId} revision=${String(m.revision)} tags=[${(m.tags ?? []).join(', ')}] sources=[${src}]\n  ${m.body ?? ''}`
@@ -225,21 +243,25 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
   const save = defineTool({
     name: 'dreamora_save',
     description:
-      'Save a concise, non-sensitive memory in one exact scope. Omit memoryId to create a new memory; provide memoryId and current revision to update. ' +
-      'Secret-like content (keys, tokens, password assignments) is refused. Project scope binds (workspaceId, canonical repoDir) to an opaque UUID.',
+      'Save a concise, non-sensitive memory in one exact scope. Omit memoryId (or pass an empty string) to create a new memory; revision is ignored on create. ' +
+      'Provide a non-empty memoryId and its current positive revision to update. Secret-like content is refused. ' +
+      'IMPORTANT: user messages starting with a capture prefix (default 记住：/记一下：) are already saved automatically by the host plugin to workspace scope; do NOT call dreamora_save again for such already-captured facts.',
     parameters: {
       body: { type: 'string', description: 'Memory text (1..2000 chars, no secrets). Required for create.' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Optional tags (max 32, each <=64 chars).' },
-      memoryId: { type: 'string', description: 'Existing memory id to update; omit to create.' },
-      revision: { type: 'integer', description: 'Current revision, required when updating an existing memoryId.' },
+      memoryId: { type: 'string', description: 'Existing memory id to update; omit or leave empty string to create a new memory.' },
+      revision: { type: 'integer', description: 'Current positive revision (>=1), required only when updating an existing non-empty memoryId; ignored on create.' },
       ...scopeParams,
     },
     output: {
       ...writeOutput,
-      render: (_args, value) =>
-        value.ok
-          ? textBlock(`Memory ${value.outcome}: memoryId=${value.memoryId} revision=${value.revision}`)
-          : textBlock(`Memory save failed (${value.code}): ${value.message}`),
+      render: (_args, value) => {
+        if (!value.ok) return textBlock(`Memory save failed (${value.code}): ${value.message}`)
+        if (value.code === 'ALREADY_EXISTS') {
+          return textBlock(`Memory already exists in this scope (duplicate write skipped): memoryId=${value.memoryId} revision=${String(value.revision)}. No further save is needed.`)
+        }
+        return textBlock(`Memory ${value.outcome}: memoryId=${value.memoryId} revision=${String(value.revision)}`)
+      },
     },
     async execute(args, exec) {
       const failed = (code: string, message: string) => ({ ok: false, code, message, memoryId: '', revision: 0, outcome: '' })
@@ -249,13 +271,30 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
         const tagResult = prepareTags(args.tags)
         if (!tagResult.ok) return failed(tagResult.code, tagResult.message)
 
-        if (args.memoryId === undefined) {
-          if (args.body === undefined) return failed('INVALID_INPUT', 'body is required when creating a memory.')
+        // 模型（尤其是 OpenAI Responses 兼容适配层）常把可选字段补成 "" / 0；空字符串必须视为「新建」。
+        const memoryIdArg = typeof args.memoryId === 'string' ? args.memoryId.trim() : ''
+
+        if (memoryIdArg === '') {
+          if (args.body === undefined) return failed('INVALID_INPUT', 'body is required when creating a memory (omit memoryId and revision when creating).')
           const bodyErr = bodyValidationError(args.body)
           if (bodyErr === 'SENSITIVE_CONTENT') return failed('SENSITIVE_CONTENT', 'Refused: content looks like a credential or secret.')
-          if (bodyErr !== undefined) return failed('INVALID_INPUT', memoryErrorMessage('INVALID_INPUT'))
+          if (bodyErr !== undefined) return failed('INVALID_INPUT', BODY_INPUT_MESSAGE)
           const resolved = deps.resolver.resolveScope(caller.sessionId, undefined, toSelector(args), { createProject: true })
           if (!resolved.ok) return failed(resolved.code, resolved.message)
+
+          // 幂等防双写：前缀自动采集或先前成功保存若已写入等价正文，直接返回已有记录，不再生成第二条。
+          const existing = findEquivalentMemory(deps.store, resolved.scope, args.body)
+          if (existing !== undefined) {
+            return {
+              ok: true,
+              code: 'ALREADY_EXISTS',
+              message: 'Equivalent memory already exists in this exact scope; duplicate write skipped.',
+              memoryId: existing.memoryId,
+              revision: existing.revision,
+              outcome: 'replayed',
+            }
+          }
+
           const memoryId = randomUUID()
           const sources = sourceForCurrentTurn(caller.sessionId, deps.lastUserSeq)
           const receipt: MemoryReceipt = deps.store.create(resolved.scope, {
@@ -268,25 +307,25 @@ export function createDreamoraTools(deps: ToolDeps): readonly ToolDefinition[] {
           return { ok: true, code: 'OK', message: '', memoryId, revision: receipt.revision, outcome: receipt.outcome }
         }
 
-        if (args.revision === undefined || !Number.isInteger(args.revision)) {
-          return failed('REVISION_REQUIRED', 'revision is required when updating an existing memory.')
+        if (args.revision === undefined || !Number.isSafeInteger(args.revision) || args.revision < 1) {
+          return failed('INVALID_REVISION', 'revision must be an integer >= 1 when updating an existing memoryId; to create a new memory omit memoryId (or pass "") and do not rely on revision.')
         }
         if (args.body !== undefined) {
           const bodyErr = bodyValidationError(args.body)
           if (bodyErr === 'SENSITIVE_CONTENT') return failed('SENSITIVE_CONTENT', 'Refused: content looks like a credential or secret.')
-          if (bodyErr !== undefined) return failed('INVALID_INPUT', memoryErrorMessage('INVALID_INPUT'))
+          if (bodyErr !== undefined) return failed('INVALID_INPUT', BODY_INPUT_MESSAGE)
         }
         const resolved = deps.resolver.resolveScope(caller.sessionId, undefined, toSelector(args), { createProject: true })
         if (!resolved.ok) return failed(resolved.code, resolved.message)
         const sources = sourceForCurrentTurn(caller.sessionId, deps.lastUserSeq)
-        const receipt: MemoryReceipt = deps.store.update(resolved.scope, args.memoryId, {
+        const receipt: MemoryReceipt = deps.store.update(resolved.scope, memoryIdArg, {
           eventId: randomUUID(),
           revision: args.revision,
           ...(args.body !== undefined ? { body: args.body } : {}),
           ...(tagResult.value !== undefined ? { tags: tagResult.value } : {}),
           ...(sources !== undefined ? { addSources: sources } : {}),
         })
-        return { ok: true, code: 'OK', message: '', memoryId: args.memoryId, revision: receipt.revision, outcome: receipt.outcome }
+        return { ok: true, code: 'OK', message: '', memoryId: memoryIdArg, revision: receipt.revision, outcome: receipt.outcome }
       } catch (error) {
         if (error instanceof MemoryError) return failed(error.code, memoryErrorMessage(error.code))
         return failed('INTERNAL_ERROR', 'Memory save failed safely.')

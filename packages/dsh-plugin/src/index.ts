@@ -27,6 +27,7 @@ import type { HostLlmRuntimeLike } from './model-source.js'
 import { ModelGovernor } from './model-guard.js'
 import { DreamoraAutoExtractor } from './auto-extract.js'
 import { registerAutoRecall } from './auto-recall.js'
+import { registerCaptureNotice, computePrefixCaptureIds } from './capture-notice.js'
 import type { AutoExtractSnapshot } from './auto-extract.js'
 import type { ModelGovernorSnapshot } from './model-guard.js'
 import type { AutoRecallSnapshot } from './auto-recall.js'
@@ -287,6 +288,16 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       for (const agent of [...masks.keys()]) liftMask(agent)
     }, 'dreamora.subagent-tool-masks')
 
+    // 回执在 pre-step 同步生成并随 decision.messages 由宿主落盘；真正写库与来源证据仍由下方 session/event 统一完成。
+    registerCaptureNotice(ctx, {
+      capturePrefixes: cfg.capturePrefixes,
+      maxBodyChars: cfg.maxBodyChars,
+      resolveWorkspaceScope: (sessionId, origin) => {
+        const resolved = resolver.resolveScope(sessionId, origin, { kind: 'workspace' }, { createProject: false })
+        return resolved.ok && resolved.scope.kind === 'workspace' ? resolved.scope : undefined
+      },
+    })
+
     ctx.on('session/event', (session, event) => {
       try {
         const origin: string | undefined = session.header.origin
@@ -325,8 +336,10 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
         if (!resolved.ok || resolved.scope.kind !== 'workspace') return
 
         const locator = formatMessageLocator(sid, message.seq)
-        const memoryId = deterministicUuid(['dreamora-memory', sid, String(message.seq), resolved.scope.id])
-        const eventId = deterministicUuid(['dreamora-event', sid, String(message.seq), resolved.scope.id])
+        // 优先用消息自身稳定 UUID 计算确定性 ID，与 pre-step 回执共用同一 memoryId，重放不双写。
+        const rawMsgId = (event.data as { id?: unknown }).id
+        const messageKey = typeof rawMsgId === 'string' && rawMsgId.length > 0 ? rawMsgId : String(message.seq)
+        const { memoryId, eventId } = computePrefixCaptureIds(sid, messageKey, resolved.scope.id)
         store.create(resolved.scope, {
           memoryId,
           eventId,
@@ -424,6 +437,8 @@ export {
   TOOL_NAMES,
   createDreamoraTools,
 }
+export { renderCaptureNoticeText } from './capture-notice.js'
+export type { CaptureReceipt } from './capture-notice.js'
 export { parseMessageLocator } from './locator.js'
 export { isWithinDirectory } from './scope.js'
 export {
