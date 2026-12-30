@@ -42,7 +42,13 @@ assert.match(pkg.version, /^\d+\.\d+\.\d+$/u, `pack:plugin requires a plain X.Y.
 const lockHashBefore = sha256File(LOCK_PATH)
 
 if (!skipBuild) {
-  console.log('[pack:plugin] running workspace build...')
+  // tsdown runs with clean:false (to keep tsc declarations), and `tsc` leaves old outputs
+  // behind when build config changes. Wipe dist before rebuilding so `files: ["dist"]`
+  // never packs stale unbundled module files left over from older builds.
+  for (const pkgName of ['dsh-plugin', 'core']) {
+    rmSync(path.join(REPO_ROOT, 'packages', pkgName, 'dist'), { recursive: true, force: true })
+  }
+  console.log('[pack:plugin] running clean workspace build...')
   buildWorkspace()
 }
 

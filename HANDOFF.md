@@ -1,8 +1,17 @@
 # Dreamora · 开发交接｜2026-12-30（记忆中心「工作区跟随当前选中会话」bug 已修复、Desktop 真机验收通过并已推送远端）
 
-## 最新交接（2026-12-30：0.1.0 上架包本地修复完成，未 commit / 未 push）
+## 最新交接（2026-12-30 续：v0.1.0 已发布并实测在线 URL 安装通过，目录 PR 已提交）
 
-> **边界说明：** 用户先授权本地修复，随后明确回复“我授权全部，去做吧”，**现已授权本地 commit、push `main`、推送 `v0.1.0` tag 触发 Release 工作流、隔离临时 profile 在线 URL 安装复测及 Fork `awesome-dsh-plugin` 提交上架 PR**。工作区当前在 `main`（基点 `4960f84`）之上有未提交修改（`pnpm-lock.yaml` 干净无 diff）。`artifacts/` 已加入 `.gitignore`，产物在 `F:\如我所梦\artifacts\`。
+- 用户已回复“我授权全部，去做吧”，对外动作全部获授权并已执行：
+  - 本地提交 `333ef5367fa6c57953e8fd01e45546804219efca` 已推送 `origin/main`；tag `v0.1.0` 已推送。
+  - GitHub Actions `Release DSH plugin`（run `52772152104`）一次跑通：tag 与 `packages/dsh-plugin/package.json` 版本 `0.1.0` 匹配校验、frozen-lockfile 安装、typecheck、打包、`package-manifest.test.mjs` 7 项契约测试、发布 Release 全部 success。
+  - Release `https://github.com/ICU-bit/dreamora/releases/tag/v0.1.0` 为 `prerelease=false`、`draft=false`、`latest`；唯一附件固定名 `dreamora-dsh-plugin.tgz`，253,630 B，GitHub digest `sha256:08cca51d152c3915830577ef7d6d97ba328e7f4c2326c482b81594c9622bb9b2`。
+  - 在线 URL 实测：在完全隔离的临时 `DSH_HOME` / `DSH_AGENTS_HOME` / pnpm store 中，用官方 `runPluginCommand` 执行 `add https://github.com/ICU-bit/dreamora/releases/latest/download/dreamora-dsh-plugin.tgz`，安装成功、自动写入 `dsh.profile.bundles`、版本 `0.1.0`、0 运行时依赖；启动后 5 个 `dreamora_*` 工具全部激活，save/search 通过，启动与工具阶段 0 网络请求；真实 `~/.dsh` 与 `~/.agents` 元数据 diff 均为 0，临时 profile 已删除。用户真实 `desktop`/`web` profile 未改动。
+- 本批新发现并修复的本地打包坑：`tsdown` 设了 `clean: false`，本机 `packages/dsh-plugin/dist` 残留旧构建的 38 个未打包分模块 `.js`/`.map` 文件，被 `files:["dist"]` 带进本机包（337,114 B vs CI 干净包 253,630 B）。已在 `scripts/pack-dsh-plugin.mjs` 构建前清空 `packages/{dsh-plugin,core}/dist`，本机重打包后为 253,630 B 与 CI 一致。tag `v0.1.0` 保持不动（CI 干净环境打出的 Release 包本来就是干净的）。
+
+## 历史交接（2026-12-30：0.1.0 上架包本地修复完成，当时未 commit）
+
+> **边界说明：** 用户先授权本地修复，随后明确回复“我授权全部，去做吧”，**现已授权本地 commit、push `main`、推送 `v0.1.0` tag 触发 Release 工作流、隔离临时 profile 在线 URL 安装复测及 Fork `awesome-dsh-plugin` 提交上架 PR**。本地修复已提交为 `333ef5367fa6c57953e8fd01e45546804219efca` 并推送 `origin/main`（`pnpm-lock.yaml` 干净无 diff），后续结果见上方“续”交接块。`artifacts/` 已加入 `.gitignore`，产物在 `F:\如我所梦\artifacts\`。
 
 ### 本批已完成的修复
 1. **包清单 `packages/dsh-plugin/package.json`**：版本 `0.1.0`（纯 X.Y.Z，满足 `dshmarket` 的 `/releases/latest` 更新正则 `^v?\d+\.\d+\.\d+$`）；删 `private: true`；更新描述；补 `repository`（含 `directory: packages/dsh-plugin`）、`homepage`、`bugs`、`keywords`；`engines.node` 改为 `"^24.22.3 || >=26.13.1"`、`engines.dsh` 保持 `">=0.4.0-rc.1 <0.5.0"`；6 个 `@deepseek-ai/dsh-*` peer 放宽到 `>=0.4.0-rc.1 <0.5.0`（8 个 peer 仍全 optional）。`pnpm-lock.yaml` 零 diff、`--frozen-lockfile` 通过。
